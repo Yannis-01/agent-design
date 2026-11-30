@@ -77,7 +77,8 @@ agent-loop/
 | ModelRequestHandler | 请求模型并在内部解析响应 |
 | ToolExecutionHandler | 调用工具并归集结果 |
 | FinalizeHandler | Turn 结算和限制检查 |
-| ContinuationExtension | 决定是否进入下一 Turn |
+| ContinuationWaterfall | 收集续推意图并修改 LoopContext |
+| ContinuationPolicy | 根据 LoopContext 中的续推状态决定是否继续 |
 | LoopHandle | Runtime 调用的受控接口 |
 
 ## 4. Loop 状态
@@ -124,6 +125,7 @@ struct LoopContext {
     limits: LoopLimits,
     stop: StopState,
     continuation: ContinuationState,
+    continuation_request: ContinuationRequest,
     extension_data: ExtensionData,
 }
 ~~~
@@ -325,192 +327,195 @@ struct TurnReport {
 }
 ~~~
 
-## 10. Turn 续推扩展
+## 10. Turn 续推机制
 
-Turn 续推扩展决定当前 Turn 结算后是否再次执行 Turn。
+Turn 续推采用两段式设计：
 
-~~~text
-Model Request
-    ↓
-上下文超过模型限制
-    ↓
-Finalize 记录失败
-    ↓
-ContextCompactionExtension
-    ↓
-压缩上下文
-    ↓
-下一 Turn 重新执行 Context Assembly
-    ↓
-重新请求模型
-~~~
+1. Continuation Waterfall 收集各模块的续推意图，并修改 LoopContext 中的续推结构
+2. ContinuationPolicy 在所有 Waterfall 完成后读取 LoopContext，按策略链判断是否继续下一 Turn
 
-这仍然是同一个 Loop 和同一个 RunId。它不是 Runtime Follow-up，也不是新 Loop。
+续推的业务原因由其他模块提供。Loop 不内置上下文超限、工具结果或其他具体场景的专用续推扩展。
 
-~~~rust
+```text
+Turn Finalize
+    ↓
+Continuation Waterfall
+    ├── 模块 A 写入续推意图
+    ├── 模块 B 写入续推意图
+    └── 模块 C 写入续推意图
+    ↓
+LoopContext.continuation_request
+    ↓
+ContinuationPolicy 策略链
+    ├── 策略 1 检查
+    ├── 策略 2 检查
+    └── 命中一个策略
+    ↓
+ContinueNextTurn 或 StopLoop
+```
+
+### 10.1 LoopContext 中的续推结构
+
+LoopContext 为续推提供受控的可变区域。Waterfall 只能通过该区域提交续推请求，不直接改变 Loop 生命周期状态。
+
+```rust
+struct ContinuationRequest {
+    requested: bool,
+    reasons: Vec<ContinuationReason>,
+    preparation: Option<TurnPreparation>,
+    source_modules: Vec<ModuleId>,
+    revision: u64,
+}
+
+struct TurnPreparation {
+    context_update: Option<ContextUpdate>,
+    retry_policy: RetryPolicy,
+}
+
+enum ContinuationReason {
+    ContextLimit,
+    RecoverableModelFailure,
+    ToolResultRequiresAnotherTurn,
+    ExtensionRequested,
+}
+```
+
+结构约束：
+
+- `requested` 表示是否存在续推意图
+- `reasons` 保存所有模块提交的原因
+- `preparation` 保存下一 Turn 需要应用的准备动作
+- `source_modules` 用于审计和诊断
+- `revision` 用于防止旧 Waterfall 结果覆盖新结果
+- Waterfall 可以追加原因和合并准备信息
+- Waterfall 不能直接写入 Running、Interrupting 或 Idle
+- Waterfall 不能清除 Runtime 传入的 Abort 或硬停止事实
+
+### 10.2 Continuation Waterfall
+
+```rust
 #[async_trait]
-trait TurnContinuationExtension: Send + Sync {
-    async fn decide(
+trait ContinuationWaterfall: Send + Sync {
+    async fn apply(
         &self,
         ctx: &mut LoopContext,
         report: &TurnReport,
         scope: &ContinuationScope,
-    ) -> Result<ContinuationDecision, ContinuationError>;
+    ) -> Result<(), ContinuationWaterfallError>;
 }
-~~~
+```
 
-~~~rust
+Waterfall 按优先级和稳定注册顺序串行执行。每个模块接收同一个可变 LoopContext，并可根据当前 TurnReport 写入续推请求。
+
+```rust
+async fn run_continuation_waterfall(
+    &self,
+    ctx: &mut LoopContext,
+    report: &TurnReport,
+) -> Result<(), LoopError> {
+    for waterfall in self.continuation_waterfalls.snapshot() {
+        waterfall.apply(ctx, report, &self.continuation_scope).await?;
+        if self.control.should_stop(ctx.run_id()) {
+            break;
+        }
+    }
+    Ok(())
+}
+```
+
+Waterfall 的职责是收集和修改事实，不负责最终决定是否继续。某个模块可以写入 `requested = true`，其他模块也可以补充原因或准备信息。Waterfall 执行失败时，默认结束当前 Loop，不能继续使用不完整的续推事实。
+
+上下文压缩模块、模型错误恢复模块和工具结果模块都以独立 Waterfall 注册。它们由各自模块消费 TurnReport，并决定是否向 LoopContext 提交续推意图。Loop 不识别这些模块的业务名称。
+
+### 10.3 ContinuationPolicy
+
+ContinuationPolicy 维护一系列续推策略。所有 Continuation Waterfall 执行完毕后，Loop 调用 Policy 链进行判断。
+
+```rust
+#[async_trait]
+trait ContinuationPolicy: Send + Sync {
+    async fn decide(
+        &self,
+        ctx: &LoopContext,
+        report: &TurnReport,
+        scope: &ContinuationPolicyScope,
+    ) -> Result<ContinuationDecision, ContinuationPolicyError>;
+}
+```
+
+Policy 链按顺序检查：
+
+```rust
+struct ContinuationPolicyChain {
+    policies: Vec<Arc<dyn ContinuationPolicy>>,
+}
+
+impl ContinuationPolicyChain {
+    async fn decide(
+        &self,
+        ctx: &LoopContext,
+        report: &TurnReport,
+        scope: &ContinuationPolicyScope,
+    ) -> Result<ContinuationDecision, ContinuationPolicyError> {
+        for policy in &self.policies {
+            match policy.decide(ctx, report, scope).await? {
+                ContinuationDecision::NotHandled => continue,
+                decision => return Ok(decision),
+            }
+        }
+        Ok(ContinuationDecision::Stop {
+            reason: LoopStopReason::NoContinuation,
+        })
+    }
+}
+```
+
+Policy 的职责包括：
+
+- 先检查 LoopContext 是否存在续推请求
+- 检查 Abort、硬停止和 Finalize 是否完整
+- 检查 max_turns、max_tokens、max_continuations 等限制
+- 读取 Waterfall 写入的原因和准备信息
+- 命中一个策略后返回 Continue
+- 没有策略命中时返回 Stop
+
+```rust
 enum ContinuationDecision {
+    NotHandled,
     Continue {
         preparation: TurnPreparation,
+        reason: ContinuationReason,
     },
     Stop {
         reason: LoopStopReason,
     },
 }
+```
 
-struct TurnPreparation {
-    reason: ContinuationReason,
-    context_update: ContextUpdate,
-    retry_policy: RetryPolicy,
-}
+Policy 不修改 LoopContext 中已经结算的事实，也不直接调用上下文压缩、模型服务或工具服务。需要修改下一 Turn 的准备信息时，由 Waterfall 先写入 `ContinuationRequest`。
 
-enum ContinuationReason {
-    ContextCompaction,
-    RecoverableModelFailure,
-    ToolResultRequiresAnotherTurn,
-    ExtensionRequested,
-}
-~~~
+### 10.4 续推判定顺序
 
-### 10.1 上下文超限扩展
+```text
+Finalize
+    ↓
+检查 Finalize 是否完整
+    ↓
+执行 Continuation Waterfall
+    ↓
+检查 Abort 和硬停止
+    ↓
+ContinuationPolicy 读取 LoopContext
+    ↓
+检查运行限制
+    ↓
+命中策略 → 应用 TurnPreparation → 下一 Turn
+未命中策略 → StopLoop
+```
 
-~~~rust
-struct ContextCompactionExtension;
+Abort、硬停止和 Finalize 失败优先于任何续推请求。Policy 命中一个 Continue 后，不再执行后续 Policy。
 
-#[async_trait]
-impl TurnContinuationExtension for ContextCompactionExtension {
-    async fn decide(
-        &self,
-        ctx: &mut LoopContext,
-        report: &TurnReport,
-        scope: &ContinuationScope,
-    ) -> Result<ContinuationDecision, ContinuationError> {
-        match report.result {
-            TurnResult::ModelFailed(
-                ModelRequestError::ContextLimitExceeded(info)
-            ) => {
-                let update = compact_context(ctx, info, scope).await?;
-
-                Ok(ContinuationDecision::Continue {
-                    preparation: TurnPreparation {
-                        reason: ContinuationReason::ContextCompaction,
-                        context_update: update,
-                        retry_policy: RetryPolicy::CountAsNewTurn,
-                    },
-                })
-            }
-            _ => Ok(ContinuationDecision::Stop {
-                reason: LoopStopReason::NoContinuation,
-            }),
-        }
-    }
-}
-~~~
-
-续推规则：
-
-1. 当前 Turn 必须先完成 Finalize
-2. 当前失败必须真实记录
-3. 扩展只能根据 TurnReport 决策
-4. 扩展可以准备下一 Turn 的上下文
-5. 下一 Turn 重新执行 Context Assembly
-6. 下一 Turn 重新执行 Model Request
-7. 每次续推都产生新的 TurnId
-8. 续推次数和模型请求次数受到限制
-9. 扩展不能清除 abort 或硬停止
-10. 续推失败时结束 Loop
-
-### 10.2 多扩展决策
-
-~~~rust
-trait ContinuationChain: Send + Sync {
-    async fn decide(
-        &self,
-        ctx: &mut LoopContext,
-        report: &TurnReport,
-    ) -> Result<ContinuationDecision, ContinuationError>;
-}
-~~~
-
-推荐优先级：
-
-1. Abort 和硬停止检查
-2. 上下文超限恢复
-3. 可恢复模型错误
-4. 工具结果驱动续推
-5. 业务扩展续推
-6. 默认停止
-
-只有一个扩展可以提交 Continue。每次 Continue 记录触发原因、来源扩展、TurnId、续推次数、上下文变更摘要和使用的预算。
-
-## 11. Loop 主循环
-
-~~~rust
-async fn run(
-    &self,
-    mut ctx: LoopContext,
-) -> Result<LoopReport, LoopError> {
-    let guard = self.control.begin_run(ctx.run_id())?;
-    self.lifecycle.start_loop(&mut ctx).await?;
-
-    loop {
-        if self.control.should_stop(ctx.run_id()) {
-            break;
-        }
-
-        let report = self.run_turn(&mut ctx).await;
-
-        if self.control.should_stop(ctx.run_id()) {
-            break;
-        }
-
-        if !report.finalize.is_complete() {
-            self.control.request_stop(
-                ctx.run_id(),
-                StopReason::FinalizeFailed,
-            );
-            break;
-        }
-
-        let decision = self.continuation
-            .decide(&mut ctx, &report)
-            .await?;
-
-        match decision {
-            ContinuationDecision::Stop { reason } => {
-                self.control.request_stop(ctx.run_id(), reason);
-                break;
-            }
-            ContinuationDecision::Continue { preparation } => {
-                self.check_continuation_budget(&ctx)?;
-                self.apply_preparation(&mut ctx, preparation).await?;
-                continue;
-            }
-        }
-    }
-
-    let cleanup = self.lifecycle.end_loop(&mut ctx).await;
-    let report = LoopReport::from_context(ctx, cleanup);
-
-    self.control.finish_run(guard, report.clone());
-    Ok(report)
-}
-~~~
-
-任何 Abort、硬预算耗尽或 Finalize 失败都优先于 Continue。Loop 不能在停止流程中再次调用续推扩展。
-
-## 12. Turn 调度伪代码
+## 11. Turn 调度伪代码
 
 ~~~rust
 async fn run_turn(&self, ctx: &mut LoopContext) -> TurnReport {
@@ -551,9 +556,9 @@ async fn run_turn(&self, ctx: &mut LoopContext) -> TurnReport {
 }
 ~~~
 
-如果 Model Request 因上下文超限失败，Tool Execution 不执行，但 Finalize 仍然执行。续推扩展在 Finalize 之后压缩上下文，下一 Turn 再次执行 Context Assembly。
+如果 Model Request 因上下文超限失败，Tool Execution 不执行，但 Finalize 仍然执行。Continuation Waterfall 在 Finalize 之后根据 TurnReport 修改 LoopContext，下一 Turn 再次执行 Context Assembly。
 
-## 13. 工具并发边界
+## 12. 工具并发边界
 
 ToolExecutor 属于外部工具模块，Loop 只负责调用 ToolExecutionHandler。工具结果按原始 ToolCall 顺序归集，并区分 Completed、Failed、Rejected、Cancelled、Skipped 和 OutcomeUnknown。
 
@@ -566,7 +571,7 @@ ToolExecutor 属于外部工具模块，Loop 只负责调用 ToolExecutionHandle
 - Abort 由 Runtime 取消信号传递给工具服务
 - 无法确认外部副作用时记录 OutcomeUnknown
 
-## 14. 停止、Abort 和运行限制
+## 13. 停止、Abort 和运行限制
 
 停止检查点包括每个普通 Phase 开始前、Before 扩展后、Phase Handler 返回后、After 扩展后、模型真正提交前、Finalize 后、Turn End 后和续推提交前。
 
@@ -580,11 +585,11 @@ struct LoopLimits {
 }
 ~~~
 
-上下文超限后的压缩和重试属于新的 Turn，因此计入 max_turns、max_continuations、运行时间和后续模型请求预算。
+Waterfall 提交的上下文压缩和重试属于新的 Turn，因此计入 max_turns、max_continuations、运行时间和后续模型请求预算。
 
 Abort 后不允许 Continue。内部停止请求不能被扩展清除。模型请求提交后，即使传输失败，也要依据提交事实记录逻辑请求次数。
 
-## 15. Loop 与 Runtime 接口契约
+## 14. Loop 与 Runtime 接口契约
 
 ~~~rust
 trait LoopFactory: Send + Sync {
@@ -606,7 +611,7 @@ Runtime Supervisor 负责创建 Loop、绑定 SessionId/AgentInstanceId/Submissi
 
 Loop 不知道 Runtime 的 Follow-up FIFO，也不直接启动下一个 Loop。
 
-## 16. LoopReport
+## 15. LoopReport
 
 ~~~rust
 struct LoopReport {
@@ -633,7 +638,7 @@ enum LoopOutcome {
 
 LoopReport::Completed 表示这个 Loop 正常结束，不表示 Runtime 必然结束整个 Execution。Runtime 仍可以根据 Follow-up 队列启动下一个 Loop。
 
-## 17. 关键不变量
+## 16. 关键不变量
 
 1. 一个 Loop 只对应一个 RunId。
 2. 一个 Loop 内可以有多个 Turn。
@@ -642,8 +647,8 @@ LoopReport::Completed 表示这个 Loop 正常结束，不表示 Runtime 必然�
 5. Context Assembly、Model Request、Tool Execution 使用完整 Phase 协议。
 6. Finalize 使用独立结算协议。
 7. Model Request 失败也必须进入 Finalize。
-8. 上下文超限后的压缩通过续推扩展完成。
-9. 续推扩展只能准备下一 Turn，不能启动另一个 Loop。
+8. 上下文超限等业务原因由外部模块通过 Continuation Waterfall 写入 LoopContext。
+9. Continuation Waterfall 只能修改续推事实，ContinuationPolicy 决定是否准备下一 Turn。
 10. Steering 完全不属于 Loop。
 11. AgentInstance Follow-up 与 Loop Turn Continuation 分层处理。
 12. Abort 和硬停止优先于任何续推。
@@ -651,13 +656,13 @@ LoopReport::Completed 表示这个 Loop 正常结束，不表示 Runtime 必然�
 14. 旧 Run 的迟到结果不能修改新 Run。
 15. Loop 只输出 LoopReport，不负责 Execution 终态。
 
-## 18. 验收测试
+## 17. 验收测试
 
 | 场景 | 预期 |
 |---|---|
 | 正常多 Turn | 三个 Phase 按顺序执行，每 Turn 一次 Finalize |
 | Model Request 成功且无 ToolCall | Tool Execution 空执行，进入 Finalize |
-| Model Request 上下文超限 | 不执行 Tool，Finalize 后压缩并进入下一 Turn |
+| Model Request 上下文超限 | 不执行 Tool，Finalize 后由 Waterfall 提交续推意图，再由 Policy 决定是否进入下一 Turn |
 | 上下文压缩失败 | 当前 Loop Failed，不无限重试 |
 | 续推次数耗尽 | 不再 Continue，输出停止结果 |
 | Finalize 归并失败 | 保留错误，禁止续推 |
@@ -669,7 +674,7 @@ LoopReport::Completed 表示这个 Loop 正常结束，不表示 Runtime 必然�
 | Runtime Follow-up | 新建 RunId 和新的 Loop |
 | Steering 输入 | 由独立模块处理，Loop 不出现 Steering API |
 
-## 19. 最终结论
+## 18. 最终结论
 
 Loop 是一个以 RunId 为边界的多 Turn 执行引擎。它只处理：
 
@@ -685,5 +690,5 @@ Finalize
 Turn Continuation
 ~~~
 
-Context 超限时，当前 Turn 先由 Finalize 结算，再由 TurnContinuationExtension 压缩上下文并启动下一 Turn。Runtime 负责更高层的 AgentInstance、Follow-up、Abort 和 Session 关系管理。Steering 独立成模块，不进入 Loop 的上下文、队列、Phase 或生命周期协议。
+Context 超限时，当前 Turn 先由 Finalize 结算，其他模块通过 Continuation Waterfall 消费该事实并修改 LoopContext，ContinuationPolicy 再决定是否启动下一 Turn。Runtime 负责更高层的 AgentInstance、Follow-up、Abort 和 Session 关系管理。Steering 独立成模块，不进入 Loop 的上下文、队列、Phase 或生命周期协议。
 
