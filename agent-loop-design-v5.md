@@ -2,6 +2,104 @@
 
 > Rust 风格架构设计。本文只定义 Loop 模块。Steering、Follow-up、Session 编排和 AgentRuntime 由外部模块负责。
 
+## 0. 架构与执行总览
+
+### 0.1 模块架构
+
+```mermaid
+flowchart TB
+    subgraph runtime["AgentRuntime"]
+        supervisor["Runtime Supervisor"]
+        followup["AgentInstance Follow-up FIFO"]
+        followup -->|取下一输入并分配新 RunId| supervisor
+        supervisor -->|安全退出后按结果决定是否继续调度| followup
+    end
+
+    subgraph agentLoop["Agent Loop · 一个 RunId"]
+        handle["LoopFactory / LoopHandle"]
+        engine["LoopEngine"]
+        control["LoopControl<br/>状态、停止与取消"]
+        ctx["LoopContext<br/>本轮数据、累计用量、续推请求与历史"]
+        phases["PhaseExecutor<br/>Context Assembly → Model Request → Tool Execution"]
+        finalize["FinalizeHandler<br/>归并结果、计量与限制检查"]
+        waterfall["ContinuationWaterfall<br/>按顺序收集模块的续推意图"]
+        policy["ContinuationPolicy<br/>读取上下文并判断是否续推"]
+
+        handle --> engine
+        handle -->|Abort| control
+        control -->|状态与停止信号| engine
+        engine -->|独占| ctx
+        engine --> phases
+        engine --> finalize
+        engine --> waterfall
+        engine --> policy
+        waterfall -->|写入续推请求| ctx
+        ctx -->|读取续推请求| policy
+    end
+
+    services["SessionService · 模型服务 · ToolExecutor"]
+    extensions["外部模块<br/>上下文超限恢复、模型错误恢复、工具结果"]
+    supervisor -->|LoopInput 与取消令牌| handle
+    handle -->|LoopReport| supervisor
+    phases -->|装配上下文、请求模型、调用工具| services
+    extensions -->|注册 Waterfall| waterfall
+```
+
+### 0.2 Run 与 Turn 执行流程
+
+```mermaid
+flowchart TD
+    start(["启动 Run · 绑定 RunId 与取消令牌"])
+    init["初始化 LoopContext · 进入 Running"]
+    runGate{"可以开启 Turn？"}
+    turnStart["分配 TurnId → 清空 continuation_request → Turn Start"]
+    assembly["Context Assembly<br/>装配本轮模型上下文"]
+    model["Model Request<br/>提交请求、处理流式响应并解析结果"]
+    tools["Tool Execution<br/>执行工具并按原调用顺序归集结果<br/>无 ToolCall 时返回空结果"]
+    finalize["Finalize<br/>归并结果、用量与错误并检查限制"]
+    turnEnd["Turn End · 得到 TurnReport"]
+    ready{"Finalize 完整且允许续推？"}
+    waterfall["Continuation Waterfall<br/>根据 TurnReport 收集本轮续推请求"]
+    gate{"Abort 或硬停止？"}
+    policy["ContinuationPolicy<br/>按顺序检查，NotHandled 时尝试下一策略"]
+    decision{"命中 Continue 且通过运行限制检查？"}
+    prepare["应用选中的 TurnPreparation"]
+    finish{"退出时已受理 Abort？"}
+    abortCleanup["ctx.parallel<br/>并行调用清理监听器，等待全部返回并归集错误"]
+    loopEnd["Loop End · 归集终止结果与清理结果"]
+    report["返回 LoopReport"]
+    runtime(["Runtime 确认安全退出并决定是否启动 Follow-up"])
+
+    start --> init --> runGate
+    runGate -->|是| turnStart
+    runGate -->|否| finish
+    turnStart -->|初始化成功| assembly
+    turnStart -->|初始化失败或中断| finalize
+    assembly -->|成功且允许执行| model
+    assembly -->|失败或停止| finalize
+    model -->|成功且允许执行| tools
+    model -->|失败或停止，含上下文超限| finalize
+    tools -->|完成、失败或停止| finalize
+    finalize --> turnEnd --> ready
+    ready -->|是| waterfall
+    ready -->|否| finish
+    waterfall -->|完成| gate
+    waterfall -->|失败| finish
+    gate -->|是| finish
+    gate -->|否| policy
+    policy -->|返回决策| decision
+    policy -->|失败| finish
+    decision -->|是，提交前复核停止信号| prepare
+    decision -->|停止、无策略命中或限制耗尽| finish
+    prepare -->|完成，在同一 RunId 内继续| runGate
+    prepare -->|失败或停止| finish
+    finish -->|是| abortCleanup --> loopEnd
+    finish -->|否| loopEnd
+    loopEnd --> report --> runtime
+```
+
+三个普通 Phase 都使用第 7 节的 Before/After 协议。模型上下文超限时，本轮跳过工具并进入 Finalize，外部模块随后可以在 Waterfall 中提交恢复意图。Abort 路径等待并行清理结束后才进入 `Loop End`。
+
 ## 1. 与 AgentRuntime 的边界
 
 Runtime V1.2 以 AgentInstance 为实例边界，以 SessionId 路由实例，以 RunId 标识一次实际运行。Runtime 负责创建 SubmissionId 和 RunId，启动、监督和回收一个 Loop，管理 Agent 实例级 Follow-up FIFO，处理当前调度批次的 Abort，记录运行结果和对外状态，并在多个 Run 之间传递同一个 AgentContext。
@@ -83,10 +181,15 @@ agent-loop/
 
 ## 4. Loop 状态
 
-~~~text
-Idle → Running → Interrupting → Idle
-             └──────────────→ Idle
-~~~
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Idle
+    Idle --> Running: 获得启动许可并开始执行
+    Running --> Interrupting: Loop 收到当前 Run 的 Abort
+    Running --> Idle: 正常完成、主动停止或失败后完成必要清理
+    Interrupting --> Idle: 并行清理已完成且 Loop End 已结束
+```
 
 ~~~rust
 enum LoopStatus {
@@ -100,17 +203,7 @@ Idle 表示没有活动 Loop，或当前 Loop 已完成必要清理。Running �
 
 工具等待用户反馈时，Loop 仍为 Running。RequireAction 是 Runtime 或 ActionProjection 的派生视图，不属于 Loop 状态。
 
-~~~rust
-trait LoopHandle {
-    fn run_id(&self) -> RunId;
-    fn status(&self) -> LoopSnapshot;
-    async fn run(&self) -> LoopReport;
-    async fn abort(&self) -> AbortResult;
-    async fn request_stop(&self, reason: StopReason);
-}
-~~~
-
-abort 只表示中断请求已受理。Runtime 通过 run 的完成结果确认 Loop 已退出。
+`LoopHandle` 的完整方法声明见第 14.1 节。
 
 ## 5. LoopContext
 
@@ -358,7 +451,10 @@ ContinueNextTurn 或 StopLoop
 
 LoopContext 为续推提供受控的可变区域。Waterfall 只能通过该区域提交续推请求，不直接改变 Loop 生命周期状态。
 
+`continuation_request` 是 Turn 级临时状态。每轮（包括首轮）分配 `TurnId` 后，`LoopEngine` 在发布 `Turn Start` 前将 `requested` 置为 `false`，清空 `reasons`、`preparation` 和 `source_modules`，并递增 `revision`。累计续推次数和续推历史属于 Run 级状态，跨 Turn 保留。
+
 ```rust
+#[derive(Default)]
 struct ContinuationRequest {
     requested: bool,
     reasons: Vec<ContinuationReason>,
@@ -509,17 +605,23 @@ ContinuationPolicy 读取 LoopContext
     ↓
 检查运行限制
     ↓
-命中策略 → 应用 TurnPreparation → 下一 Turn
+命中策略 → 应用 TurnPreparation → 开启下一 Turn
 未命中策略 → StopLoop
 ```
 
 Abort、硬停止和 Finalize 失败优先于任何续推请求。Policy 命中一个 Continue 后，不再执行后续 Policy。
+
+LoopEngine 在开启下一 Turn 前应用选中的 `TurnPreparation`。下一 Turn 重置续推请求后，Context Assembly 读取准备好的上下文。
 
 ## 11. Turn 调度伪代码
 
 ~~~rust
 async fn run_turn(&self, ctx: &mut LoopContext) -> TurnReport {
     let turn = self.lifecycle.open_turn(ctx);
+    ctx.continuation_request = ContinuationRequest {
+        revision: ctx.continuation_request.revision + 1,
+        ..ContinuationRequest::default()
+    };
 
     let execution = async {
         self.lifecycle.start_turn(ctx, &turn).await?;
@@ -589,7 +691,19 @@ Waterfall 提交的上下文压缩和重试属于新的 Turn，因此计入 max_
 
 Abort 后不允许 Continue。内部停止请求不能被扩展清除。模型请求提交后，即使传输失败，也要依据提交事实记录逻辑请求次数。
 
+### 13.1 Abort 并行清理
+
+Loop 受理当前 Run 的 Abort 后进入 `Interrupting`，触发该 Run 的业务取消信号。已开启的 Turn 仍执行 `Finalize` 和 `Turn End`。进入 Run 收尾时，`LoopEngine` 对本次 Abort 调用一次 `ctx.parallel`，并行运行已注册的清理监听器。
+
+每个监听器拿到当前 `RunId` 和对应的清理资源，负责等待自己的清理工作结束再返回。清理使用独立于业务取消信号的作用域。监听器的结果由 `LoopEngine` 归集，`LoopContext` 的可变写入仍由主 Loop 任务负责。
+
+`ctx.parallel` 采用 DSH Cordis 的等待语义。所有监听器都返回成功或失败后，调用才结束。单个监听器失败时，其他监听器继续清理，错误在全部返回后汇总到 `CleanupReport`。随后执行 `Loop End`，构造 `LoopReport`。`Loop End` 结束且必要清理完成后才发布 `Idle`。Runtime 依据任务退出和资源安全隔离的结果回收 Run。
+
 ## 14. Loop 与 Runtime 接口契约
+
+### 14.1 对外暴露的方法
+
+`LoopFactory` 负责创建 Loop，`LoopHandle` 负责启动、观察和控制当前 `RunId` 对应的 Loop。
 
 ~~~rust
 trait LoopFactory: Send + Sync {
@@ -604,8 +718,20 @@ trait LoopHandle: Send + Sync {
     fn status(&self) -> LoopSnapshot;
     async fn run(&self) -> LoopReport;
     async fn abort(&self) -> AbortResult;
+    async fn request_stop(&self, reason: StopReason);
 }
 ~~~
+
+| 方法 | 调用语义 |
+|---|---|
+| `LoopFactory::create(input)` | 根据 `LoopInput` 创建绑定到指定 `RunId` 的 LoopHandle，返回创建结果。Runtime 获得启动许可后再调用 `run()`。 |
+| `LoopHandle::run_id()` | 返回该句柄绑定的 `RunId`。 |
+| `LoopHandle::status()` | 读取当前 Loop 状态快照。Runtime 依据任务退出和资源安全隔离结果回收 Run。 |
+| `LoopHandle::run()` | 执行本次 Run，完成 `Loop End` 后返回 `LoopReport`。 |
+| `LoopHandle::abort()` | 对该句柄绑定的 Run 请求中断，返回受理结果。Loop 在 `Interrupting` 中等待并行清理，再执行 `Loop End`。调用方通过 `run()` 的完成结果等待退出。 |
+| `LoopHandle::request_stop(reason)` | 记录主动停止原因。Loop 在停止检查点停止后续业务工作，并进入收尾。 |
+
+### 14.2 Runtime 调用边界
 
 Runtime Supervisor 负责创建 Loop、绑定 SessionId/AgentInstanceId/SubmissionId/RunId、传入同一个 AgentContext 和取消令牌、等待 LoopReport，并根据 LoopReport 决定是否启动 AgentInstance 级 Follow-up。
 
@@ -661,12 +787,14 @@ LoopReport::Completed 表示这个 Loop 正常结束，不表示 Runtime 必然�
 | 场景 | 预期 |
 |---|---|
 | 正常多 Turn | 三个 Phase 按顺序执行，每 Turn 一次 Finalize |
+| 续推请求跨 Turn 重置 | Turn 1 续推后，Turn 2 发布 Turn Start 前已清空请求，累计续推次数和历史仍可读取。Turn 2 成功且无新请求时自然结束 |
 | Model Request 成功且无 ToolCall | Tool Execution 空执行，进入 Finalize |
 | Model Request 上下文超限 | 不执行 Tool，Finalize 后由 Waterfall 提交续推意图，再由 Policy 决定是否进入下一 Turn |
 | 上下文压缩失败 | 当前 Loop Failed，不无限重试 |
 | 续推次数耗尽 | 不再 Continue，输出停止结果 |
 | Finalize 归并失败 | 保留错误，禁止续推 |
 | Abort 与续推竞争 | Abort 胜出，不启动下一 Turn |
+| Abort 并行清理 | 一个监听器失败、另一个仍在清理时保持 Interrupting。全部监听器返回后归集错误，再执行 Loop End |
 | max_turns 达到 | 不再提交模型请求 |
 | 工具等待反馈 | Loop 保持 Running，Action 由外部服务管理 |
 | 工具并发失败 | 所有结果槽位归集，按原始顺序返回 |
