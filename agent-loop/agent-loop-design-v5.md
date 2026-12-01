@@ -49,12 +49,12 @@ flowchart TD
     start(["启动 Run · 绑定 RunId 与取消令牌"])
     init["初始化 LoopContext · 进入 Running"]
     runGate{"可以开启 Turn？"}
-    turnStart["分配 TurnId → Turn Start"]
+    turnStart["分配 TurnId → Turn Start Waterfall → Turn Start Event"]
     assembly["Context Assembly<br/>装配本轮模型上下文"]
     model["Model Request<br/>提交请求、处理流式响应并解析结果"]
     tools["Tool Execution<br/>执行工具并按原调用顺序归集结果<br/>无 ToolCall 时返回空结果"]
     finalize["Finalize<br/>归并结果、用量与错误并检查限制"]
-    turnEnd["Turn End · 得到 TurnReport"]
+    turnEnd["Turn End Waterfall → Turn End Event → 归档 TurnReport"]
     ready{"Finalize 完整？"}
     waterfall["Continuation Waterfall<br/>首个 is_continue=true 后停止"]
     gate{"Abort 或硬停止？"}
@@ -93,7 +93,7 @@ flowchart TD
 
 ## 1. 与 AgentRuntime 的边界
 
-Runtime V1.2 以 AgentInstance 为实例边界，以 SessionId 路由实例，以 RunId 标识一次实际运行。Runtime 负责创建 SubmissionId 和 RunId，启动、监督和回收一个 Loop，管理 Agent 实例级 Follow-up FIFO，处理当前调度批次的 Abort，记录运行结果和对外状态，并在多个 Run 之间传递同一个 AgentContext。
+Runtime V1.3 以 AgentInstance 为实例边界，以 SessionId 路由实例，以 RunId 标识一次实际运行。Runtime 负责创建 SubmissionId 和 RunId，启动、监督和回收一个 Loop，管理 Agent 实例级 Follow-up FIFO，处理当前调度批次的 Abort，记录运行结果和对外状态，并在多个 Run 之间传递同一个 AgentContext。
 
 Loop 负责在一个 RunId 内执行多个 Turn，执行 Context Assembly、Model Request、Tool Execution，执行独立 Finalize，根据 Turn 结算结果决定是否继续下一 Turn，响应 Runtime 传入的停止和取消信号，并输出一个 LoopReport。
 
@@ -149,8 +149,7 @@ agent-loop/
 │   └── handler.rs
 ├── continuation/
 │   ├── extension.rs
-│   ├── chain.rs
-│   └── policy.rs
+│   └── chain.rs
 ├── lifecycle/
 │   └── events.rs
 └── error.rs
@@ -207,6 +206,8 @@ Idle 表示没有活动 Loop，或当前 Loop 已完成必要清理。Running �
 
 `LoopHandle` 的完整方法声明见第 14.1 节。主动停止由 LoopEngine 内部控制逻辑登记，Runtime 不通过 LoopHandle 直接提交停止原因。
 
+`LoopControl` 是 Loop 内部实现，不属于 Runtime 的调用契约。Runtime 通过 `LoopHandle::abort()` 发送中断请求，通过 `LoopHandle::status()` 读取只读快照。Runtime 不直接读写 `LoopContext`，也不直接操作 `LoopControl`。
+
 ## 5. LoopContext
 
 LoopContext 是 Loop 的唯一业务上下文，逻辑上包含 Runtime 传入的 AgentContext、当前 Turn 数据、模型上下文、模型响应和 ToolCall、工具结果、累计 Usage、运行限制、错误事实和续推历史以及扩展数据。
@@ -224,6 +225,8 @@ struct LoopContext {
     extension_data: ExtensionData,
 }
 ~~~
+
+`LoopContext` 在 `LoopHandle::run()` 内部初始化。`LoopInput.context` 提供 Runtime 传入的 `AgentContext` 快照，Loop 可以保存其共享句柄并在多个 Turn 中读取。一个 Run 只创建一个 `LoopContext`，同一 Run 内的所有 Turn 复用它；下一个 Runtime Run 会通过新的 `LoopInput` 创建新的 `LoopContext`。
 
 ### 5.1 LoopContext 字段
 
@@ -322,6 +325,10 @@ Finalize 是独立的结算阶段。
 ~~~text
 Turn Start
     ↓
+Turn Start Waterfall
+    ↓
+Turn Start Event
+    ↓
 Context Assembly
     ↓
 Model Request
@@ -337,7 +344,36 @@ Turn Continuation
     └── StopLoop
 ~~~
 
-### 6.1 Context Assembly
+### 6.1 Turn 生命周期扩展
+
+Turn 生命周期扩展独立于普通 Phase 的 Before/After 协议。它们作用于整个 Turn，负责初始化、补充和发布 Turn 级事实。Turn Start 和 Turn End 的 Waterfall 都按注册顺序串行执行，模块依次获得 `&mut LoopContext`，前一个模块提交的修改对后续模块可见。
+
+#### Turn Start
+
+Turn Start 由 LoopEngine 完成以下顺序：
+
+1. 分配新的 `TurnId` 并创建 `current_turn`。
+2. 清空本轮临时错误、阶段产出和 `continuation_request` 等 Turn 级状态。
+3. 执行 `Turn Start Waterfall`，允许模块补充本轮准备信息和扩展事实。
+4. 发布 `Turn Start Event`，通知阶段标识、`RunId`、`TurnId`、累计用量和控制快照。
+5. Turn Start Event 完成后进入 Context Assembly。普通 Phase 的 `Control Check` 负责在实际业务 Handler 前检查当前 Run 是否仍允许执行。
+
+`Turn Start Waterfall` 失败时，不执行普通 Phase。LoopEngine 记录错误并进入本轮 Finalize 或终止收尾，具体取决于是否已经建立本轮结算义务。`Turn Start Event` 只负责通知和观测，不能启动 Phase、修改控制状态或清除错误。
+
+#### Turn End
+
+Turn End 在 Finalize 生成 `TurnReport` 后执行以下顺序：
+
+1. 执行 `Turn End Waterfall`，模块可以读取只读的 `TurnReport`，并通过 `&mut LoopContext` 补充 Run 级事实、审计数据和下一轮准备信息。
+2. 发布 `Turn End Event`，通知本轮最终结果、错误、用量、停止事实和是否允许进入续推判断。
+3. 将当前 Turn 归档到 `turn_history`，发布后的 `TurnReport` 作为不可变结算快照保存。
+4. 调用 `ContinuationWaterfall`，根据本轮报告判断是否开启下一 Turn。
+
+`Turn End Waterfall` 不能重写已经由 Finalize 生成的 `TurnReport`，不能清除错误、停止或请求提交事实。它返回错误时，LoopEngine 追加错误并禁止本轮续推，仍然发布 `Turn End Event` 和最终 `LoopReport`。`Turn End Event` 处理失败同样追加错误，不能把已完成的结算改写为成功。
+
+Turn Start / Turn End 的事件失败不会回滚 Waterfall 已提交的 `LoopContext` 修改。它们记录的是生命周期事实，不替代 `LoopControl` 的停止检查，也不替代 ContinuationWaterfall 的续推判断。
+
+### 6.2 Context Assembly
 
 负责根据 AgentContext 和 SessionService 装配模型上下文，读取前序 Turn 结果，执行上下文压缩或裁剪，生成本轮 ModelContext。
 
@@ -353,7 +389,7 @@ trait ContextAssemblyHandler: Send + Sync {
 
 SessionService 的内部读取、压缩和持久化策略不属于 Loop。
 
-### 6.2 Model Request
+### 6.3 Model Request
 
 Model Request 是完整的模型交互模块，负责构建请求、检查请求前预算和停止条件、提交模型请求、处理流式响应、解析文本、解析 ToolCall、解析模型停止原因、解析 Usage，并生成 ModelTurnResult。
 
@@ -380,7 +416,7 @@ enum ModelRequestError {
 }
 ~~~
 
-### 6.3 Tool Execution
+### 6.4 Tool Execution
 
 Tool Execution 只处理 Model Request 已经解析出的 ToolCall。
 
@@ -568,7 +604,11 @@ Turn End 后，LoopEngine 调用一次 `ContinuationWaterfall`。Waterfall 按�
 ~~~text
 Turn Finalize
     ↓
-Turn End
+Turn End Waterfall
+    ↓
+Turn End Event
+    ↓
+归档 TurnReport
     ↓
 Continuation Waterfall
     ├── 模块 A 返回 is_continue = false，检查下一个模块
@@ -745,7 +785,7 @@ ToolExecutor 属于外部工具模块，Loop 只负责调用 ToolExecutionHandle
 
 ## 13. 停止、Abort 和运行限制
 
-停止检查点包括每个普通 Phase 开始前、Before 扩展后、Phase Handler 返回后、After 扩展后、模型真正提交前、Finalize 后、Turn End 后，以及 ContinuationWaterfall 每个模块调用前。
+停止检查点包括 Turn Start Waterfall 后、每个普通 Phase 开始前、Before 扩展后、Phase Handler 返回后、After 扩展后、模型真正提交前、Finalize 后、Turn End Waterfall 后、Turn End Event 后，以及 ContinuationWaterfall 每个模块调用前。
 
 ~~~rust
 struct LoopLimits {
@@ -791,23 +831,33 @@ trait LoopHandle: Send + Sync {
     async fn run(&self) -> LoopReport;
     async fn abort(&self) -> AbortResult;
 }
+
+struct LoopSnapshot {
+    status: LoopStatus,
+}
+
+enum AbortResult {
+    Accepted,
+    AlreadyInterrupting,
+    NotRunning,
+}
 ~~~
 
 | 方法 | 调用语义 |
 |---|---|
-| `LoopFactory::create(input)` | 根据 `LoopInput` 创建绑定到指定 `RunId` 的 LoopHandle，返回创建结果。Runtime 获得启动许可后再调用 `run()`。 |
+| `LoopFactory::create(input)` | 根据 `LoopInput` 创建绑定到指定 `RunId` 的 LoopHandle。该调用只准备本次 Run，不初始化运行中的 `LoopContext`，也不启动业务执行。 |
 | `LoopHandle::run_id()` | 返回该句柄绑定的 `RunId`。 |
-| `LoopHandle::status()` | 读取当前 Loop 状态快照。Runtime 依据任务退出和资源安全隔离结果回收 Run。 |
+| `LoopHandle::status()` | 读取当前 Loop 状态快照。该快照只用于 Runtime 观测和派生 `AgentStatus`，不能作为 Run 已安全退出的证明。 |
 | `LoopHandle::run()` | 执行本次 Run，完成 `Loop End` 后返回 `LoopReport`。 |
-| `LoopHandle::abort()` | 对该句柄绑定的 Run 请求中断，返回受理结果。Loop 在 `Interrupting` 中等待并行清理，再执行 `Loop End`。调用方通过 `run()` 的完成结果等待退出。 |
+| `LoopHandle::abort()` | 对该句柄绑定且已进入执行的 Run 请求中断，返回受理结果。Loop 在 `Interrupting` 中等待并行清理，再执行 `Loop End`。调用方通过 `run()` 的完成结果等待退出。 |
 
 LoopEngine 内部根据运行限制、续推判定、阶段错误和控制检查登记停止原因。登记后的停止状态由后续停止检查点读取，决定是否开启下一 Turn，并进入收尾。
 
-每个 `LoopHandle` 只允许成功调用一次 `run()`。重复调用返回 `RunAlreadyStarted`，`abort()` 在 `run()` 启动前登记取消并阻止启动，在运行结束后返回对应的终态结果。
+每个 `LoopHandle` 只允许成功调用一次 `run()`。重复调用属于句柄使用错误。Runtime 对尚未进入 Loop 的 Pending Run 只触发 `LoopInput.cancel`，不调用 `abort()`；Loop 在 `run()` 启动前检查令牌并直接结束启动流程。进入执行后，Runtime 同时触发取消令牌并调用 `abort()`。`abort()` 只确认请求是否受理，不能替代 `run()` 返回的 `LoopReport`。
 
 ### 14.2 Runtime 调用边界
 
-Runtime Supervisor 负责创建 Loop、绑定 SessionId/AgentInstanceId/SubmissionId/RunId、传入同一个 AgentContext 和取消令牌、等待 LoopReport，并根据 LoopReport 决定是否启动 AgentInstance 级 Follow-up。
+Runtime Supervisor 负责创建 Loop、绑定 SessionId/AgentInstanceId/SubmissionId/RunId、传入同一个 AgentContext 和取消令牌、等待 LoopReport，并根据安全退出结果决定是否允许 AgentInstance 继续调度 Follow-up。Runtime 只消费 `LoopReport`，不构造、不读取 `LoopContext`，不重新判断 `LoopOutcome`。
 
 Loop 不知道 Runtime 的 Follow-up FIFO，也不直接启动下一个 Loop。
 
@@ -831,10 +881,10 @@ sequenceDiagram
     E->>E: Loop End，生成 LoopReport
     E-->>L: 返回 LoopReport
     L-->>R: 完成结果
-    R->>S: 归档 Run，依据安全退出结果决定 Follow-up
+    R->>S: 校验 run_id，折算 RunReport，依据 safe_exit 决定 Follow-up
 ```
 
-Runtime 在 `create` 前完成 `RunId`、`SubmissionId`、`AgentContext` 和取消令牌的绑定。`create` 只准备 Loop，不启动业务执行。`run()` 是唯一的执行入口，Runtime 通过其返回的 `LoopReport` 确认 Loop 已完成。
+Runtime 在 `create` 前完成 `RunId`、`SubmissionId`、`AgentContext` 和取消令牌的绑定。`create` 只准备 Loop，不启动业务执行。`run()` 是唯一的执行入口。Runtime 通过 `run()` 返回的 `LoopReport` 完成 Run 结算，并依据 `run_id`、`cleanup` 和报告完整性确认安全退出。
 
 #### 14.2.2 Runtime 中断 Loop
 
@@ -850,6 +900,7 @@ sequenceDiagram
 
     H->>R: abort(session_id / run_id)
     R->>S: 校验目标 Run，登记 Abort 意图
+    R->>L: 触发 LoopInput.cancel
     R->>L: abort()
     L->>C: 原子切换 Running → Interrupting
     C->>C: 触发当前 Run 的取消令牌
@@ -863,7 +914,7 @@ sequenceDiagram
     R->>S: 确认安全退出，回收 RunSlot
 ```
 
-`abort()` 的返回只确认中断请求已受理。Runtime 继续等待同一个 `run()` 任务结束。Loop 在 `Interrupting` 状态下不开启新的 Turn。清理监听器全部返回后才执行 `Loop End`，Runtime 以任务退出和资源安全隔离结果作为 Run 回收条件。
+`abort()` 的返回只确认中断请求已受理。Runtime 继续等待同一个 `run()` 任务结束。Loop 在 `Interrupting` 状态下不开启新的 Turn。清理监听器全部返回后才执行 `Loop End`，Runtime 以 `run()` 正常返回、报告 `run_id` 匹配且 `cleanup.safe_to_release` 为真的结果作为 Run 回收条件。
 
 ## 15. LoopReport
 
@@ -907,18 +958,20 @@ LoopReport::Completed 表示这个 Loop 正常结束，不表示 Runtime 必然�
 1. 一个 Loop 只对应一个 RunId。
 2. 一个 Loop 内可以有多个 Turn。
 3. 一个 Turn 只有一次 Finalize。
-4. Model Response Parsing 不作为独立 Phase。
-5. Context Assembly、Model Request、Tool Execution 使用完整 Phase 协议。
-6. Finalize 使用独立结算协议。
-7. Model Request 失败也必须进入 Finalize。
-8. 上下文超限等业务原因由外部模块通过 Continuation Waterfall 返回 `ContinuationResult`。
-9. Continuation Waterfall 返回 `ContinuationResult`，Turn End 后由 LoopEngine 根据 `is_continue` 决定是否开启下一 Turn。
-10. Steering 完全不属于 Loop。
-11. AgentInstance Follow-up 与 Loop Turn Continuation 分层处理。
-12. Abort 和硬停止优先于任何续推。
-13. Finalize 不完整时禁止继续下一 Turn。
-14. 旧 Run 的迟到结果不能修改新 Run。
-15. Loop 只输出 LoopReport，不负责 Execution 终态。
+4. Turn Start Waterfall 和 Turn Start Event 在普通 Phase 之前各执行一次。
+5. Turn End Waterfall 和 Turn End Event 在 Finalize 之后各执行一次。
+6. Model Response Parsing 不作为独立 Phase。
+7. Context Assembly、Model Request、Tool Execution 使用完整 Phase 协议。
+8. Finalize 使用独立结算协议。
+9. Model Request 失败也必须进入 Finalize。
+10. 上下文超限等业务原因由外部模块通过 Continuation Waterfall 返回 `ContinuationResult`。
+11. Continuation Waterfall 返回 `ContinuationResult`，Turn End 事件完成后由 LoopEngine 根据 `is_continue` 决定是否开启下一 Turn。
+12. Steering 完全不属于 Loop。
+13. AgentInstance Follow-up 与 Loop Turn Continuation 分层处理。
+14. Abort 和硬停止优先于任何续推。
+15. Finalize 不完整时禁止继续下一 Turn。
+16. 旧 Run 的迟到结果不能修改新 Run。
+17. Loop 只输出 LoopReport，不负责 Execution 终态。
 
 ## 17. 验收测试
 
