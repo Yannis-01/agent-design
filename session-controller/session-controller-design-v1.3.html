@@ -1,0 +1,1060 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SessionState &amp; SessionWorkQueue 设计 V1.3</title><style>
+:root{--bg:#f8fafc;--paper:#fff;--line:#e2e8f0;--muted:#64748b;--ink:#172338;--blue:#2563eb;--blue-bg:#eff6ff;--green:#15803d;--green-bg:#ecfdf3;--amber:#a16207;--amber-bg:#fffbeb;--mono:#f3f6fa;--sidebar:260px;--shadow:0 2px 10px rgba(15,23,42,.045)}
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15.5px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Segoe UI",sans-serif}
+button{font:inherit;cursor:pointer} a{color:var(--blue);text-decoration:none} a:hover{text-decoration:underline} code{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:.88em;background:var(--mono);border-radius:4px;padding:2px 5px;overflow-wrap:anywhere;color:#233b63}h1,h2,h3,h4{line-height:1.42;letter-spacing:-.015em;color:var(--ink)}h1{font-size:36px;margin:2px 0 22px;font-weight:760}h2{font-size:26px;margin:52px 0 18px;padding-top:20px;border-top:1px solid var(--line);scroll-margin-top:20px}h3{font-size:20px;margin:32px 0 12px;scroll-margin-top:20px}h4{font-size:17px;margin:14px 0}p{margin:12px 0 18px}strong{font-weight:685}blockquote{margin:20px 0 30px;background:var(--blue-bg);border-left:3px solid #60a5fa;border-radius:0 10px 10px 0;padding:14px 20px;color:#3a5276;font-size:13.5px}blockquote p{margin:0}
+aside{position:fixed;inset:0 auto 0 0;width:var(--sidebar);background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:10;padding:24px 14px 16px}.brand{padding:0 12px 18px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center}.brand-icon{width:34px;height:34px;border-radius:9px;background:#1e40af;color:white;display:grid;place-items:center;font-weight:700;letter-spacing:-1px}.brand strong{font-size:15px;display:block;line-height:1.35}.brand small{color:var(--muted);display:block;line-height:1.3;font-size:12px}.toc{padding:18px 0;overflow:auto;flex:1}.toc a{display:block;color:#475569;font-size:13px;padding:7px 11px;border-radius:6px;line-height:1.45;word-break:break-word}.toc-sublink{font-size:11.8px!important;padding:5px 10px 5px 24px!important;color:var(--muted)!important}.toc a:hover,.toc a.active{background:var(--blue-bg);color:var(--blue)!important;text-decoration:none}.side-actions{display:flex;gap:8px;border-top:1px solid var(--line);padding:14px 4px 0}.side-actions button{flex:1;border:1px solid var(--line);background:#fff;color:#334155;padding:6px;border-radius:6px;font-size:12px}
+main{max-width:1180px;margin:0 auto;padding:42px 46px 70px;min-width:0}.main-shell{margin-left:var(--sidebar)}.mobile-bar{display:none}
+.table-scroll{overflow:auto;border:1px solid var(--line);border-radius:8px;margin:16px 0 22px;background:#fff;box-shadow:var(--shadow)}table{width:100%;border-collapse:collapse;text-align:left;font-size:14px;line-height:1.65}th,td{padding:11px 14px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{background:#f2f5f9;font-size:13px;font-weight:700;color:#334155}tr:last-child td{border-bottom:0}tbody tr:nth-child(even){background:#fafbfc}td:first-child{font-weight:600}
+code,pre{tab-size:4}.codebox{position:relative;margin:16px 0 24px;border-radius:9px;overflow:hidden;background:#f1f5f9;border:1px solid #dbe4ef}.codebox pre{padding:17px 18px;margin:0;overflow:auto;line-height:1.6;display:block;font-size:13px;color:#23324d;font-family:Consolas,"SFMono-Regular",monospace}.codebox code{background:none;padding:0;white-space:pre;overflow-wrap:normal;color:inherit;font-size:inherit}.codebox .sourceCode{margin:0}.copy{position:absolute;right:8px;top:8px;background:#fff;border:1px solid var(--line);border-radius:5px;color:#475569;padding:3px 8px;font-size:11px;z-index:2}.kw,.cf,.dt{color:#1d4ed8;font-weight:600}.st,.vs{color:#15803d}.co{color:#718096;font-style:italic}.dv,.fl{color:#b45309}.fu{color:#7c3aed}
+.diagram,.replay{margin:24px 0;border:1px solid var(--line);background:var(--paper);border-radius:14px;padding:20px;box-shadow:var(--shadow);overflow:hidden}.diagram figcaption{font-size:14px;font-weight:700;color:#475569;margin:0 0 18px;line-height:1.5}.diagram-box{border:1px solid #dbe3ee;border-radius:10px;padding:13px 12px;text-align:center;background:#fff;min-width:0;line-height:1.45;overflow-wrap:anywhere}.diagram-box strong{display:block;font-size:14px}.diagram-box small{display:block;color:var(--muted);font-size:12px;margin-top:5px}.bluebox{background:var(--blue-bg);border-color:#bfdbfe}.greenbox{background:var(--green-bg);border-color:#bbf7d0}.warmbox{background:var(--amber-bg);border-color:#fde68a}.architecture{max-width:820px;margin:auto}.arch-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.arch-row.two{grid-template-columns:repeat(2,minmax(0,1fr))}.arch-child{text-align:center;font-size:12px;color:#64748b;padding-top:5px}.arch-connect{display:flex;justify-content:space-around;height:14px;border-bottom:1px solid #a8b8cd;margin:0 16.66%;position:relative}.arch-connect i{height:14px;width:1px;background:#a8b8cd;position:absolute;top:0}.arch-connect i:nth-child(1){left:0}.arch-connect i:nth-child(3){right:0}.state-box{border:1.5px solid #93c5fd;background:#f8fbff;border-radius:13px;padding:15px;display:flex;flex-direction:column;gap:10px}.state-head{text-align:center;line-height:1.5;margin-bottom:3px}.state-head strong{display:block;font-size:20px}.state-head span{color:var(--muted);font-size:12px}.connector{display:flex;justify-content:center;align-items:center;gap:6px;padding:5px 0;color:#778ba8;line-height:1.3}.connector b{font-size:19px;font-weight:500}.connector span{font-size:12px;color:var(--muted)}.flow{max-width:660px;margin:auto}.flow-branches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.small-center{font-size:12px;color:var(--muted);text-align:center;margin:6px 0}.chips{display:flex;flex-wrap:wrap;gap:4px;justify-content:center;margin:6px 0}.chip{display:inline-block;white-space:nowrap;border-radius:5px;background:#f1f5f9;color:#64748b;font-size:11px;padding:2px 7px;line-height:1.5;font-weight:650}.chip.good{background:#dcfce7;color:#166534}.chip.blue{background:#dbeafe;color:#1d4ed8}.chip.warm{background:#fef3c7;color:#92400e}
+.sequence-scroll{overflow:auto;padding:4px 2px 10px}.sequence-grid{display:grid;grid-template-columns:repeat(var(--n),minmax(141px,1fr));position:relative;align-items:center;column-gap:0;overflow:visible;padding-bottom:9px}.participant{z-index:2;margin:0 4px 6px;padding:8px 4px;align-self:stretch;display:grid;place-items:center;background:#eef4fb;color:#263b5a;border:1px solid #cedced;border-radius:7px;line-height:1.3;font-size:12px;text-align:center;font-weight:700}.lifeline{height:100%;z-index:0;justify-self:center;width:0;border-left:1px dashed #cbd5e1;align-self:stretch}.seq-msg{z-index:1;text-align:center;min-width:0;font-size:12px;line-height:1.4;color:#334155;padding:8px 2px 5px}.seq-msg span{display:inline-block;max-width:100%;background:white;padding:0 3px;overflow-wrap:anywhere;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",sans-serif}.wire{height:0;border-top:1.5px solid #64748b;margin:5px var(--half) 0;position:relative}.dash .wire{border-top-style:dashed;border-color:#60a5fa}.right .wire:after{content:"";position:absolute;right:-1px;top:-4px;border-left:7px solid #64748b;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}.left .wire:before{content:"";position:absolute;left:-1px;top:-4px;border-right:7px solid #64748b;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}.right.dash .wire:after{border-left-color:#60a5fa}.left.dash .wire:before{border-right-color:#60a5fa}.seq-self{z-index:1;background:#f8fafc;border:1px solid #dbe4ef;border-radius:5px;position:relative;text-align:center;margin:4px 5px;font-size:11px;line-height:1.4;padding:6px 15px 6px 5px;overflow-wrap:anywhere;color:#334155}.seq-self i{position:absolute;right:4px;bottom:2px;color:#64748b;font-style:normal;font-size:14px}.seq-note{margin:4px 10px;z-index:1;padding:6px 10px;border:1px solid #fde68a;border-radius:5px;background:#fffbeb;font-size:11.5px;text-align:center;color:#854d0e;line-height:1.4}
+.replay{max-width:880px}.replay-head{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#475569;font-size:13px;padding-bottom:14px;border-bottom:1px solid var(--line)}.step-label{font-variant-numeric:tabular-nums;color:#64748b}.replay-state{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px}.replay-state h4{margin:0;font-size:17px}.replay-desc{font-size:14px;min-height:44px;color:#475569;margin:10px 0 14px}.queue-rows{display:flex;flex-direction:column;gap:7px;min-height:175px}.work-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#f4f7fa;border:1px solid #ecf0f4;border-radius:8px;padding:10px 14px;font-size:14px}.work-row.command{background:#fffbeb;border-color:#fef3c7}.queue-empty{text-align:center;color:#15803d;margin:auto;padding:40px}.inject{margin-top:10px;padding:12px;background:#eff6ff;border:1px solid #bfdbfe;text-align:center;border-radius:8px}.inject[hidden]{display:none}.inject strong{display:block;font-size:13px;margin-bottom:8px}.step-track{display:flex;gap:5px;margin:16px 0}.step-track button{flex:1;height:7px;border-radius:6px;border:0;background:#e2e8f0;padding:0;position:relative}.step-track button:after{content:"";position:absolute;inset:-6px 0}.step-track button.on{background:#16a34a}.replay-buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px}.replay-buttons button{padding:9px 12px;border-radius:7px;border:1px solid #dbe4ef;color:#334155;background:#fff;font-size:13px}.replay-buttons [data-next]{background:#1d4ed8;color:white;border-color:#1d4ed8}.replay-buttons button:disabled{opacity:.45;cursor:default}.copy:focus-visible,.replay button:focus-visible,.toc a:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}
+@media(max-width:1050px){:root{--sidebar:220px}main{padding:32px 28px 50px}h1{font-size:30px}}
+@media(max-width:760px){:root{--sidebar:0px}aside{width:260px;transform:translateX(-100%);transition:transform .18s;box-shadow:0 0 25px #0001}aside.open{transform:none}.mobile-bar{display:flex;align-items:center;gap:12px;position:sticky;top:0;background:white;border-bottom:1px solid var(--line);z-index:9;padding:10px 14px;color:#334155;font-size:13px}.mobile-bar button{background:#fff;border:1px solid var(--line);border-radius:6px;padding:4px 9px}main{padding:20px 14px 40px}h1{font-size:25px}h2{font-size:22px;margin-top:32px}h3{font-size:18px}.diagram,.replay{padding:13px}.arch-row{gap:6px}.diagram-box{padding:9px 5px}.diagram-box strong{font-size:12px}.diagram-box small{font-size:10px}.state-box{padding:9px}.table-scroll table{min-width:500px}.flow-branches{gap:7px}.sequence-grid{font-size:12px}.copy{top:6px;right:6px}.replay-desc{min-height:0}}
+@media print{aside,.mobile-bar,.copy,.replay-buttons,.step-track {display:none!important}.main-shell{margin:0}main{max-width:none;padding:0}.diagram,.replay{box-shadow:none;break-inside:avoid}.sequence-grid{min-width:0!important;font-size:10px;grid-template-columns:repeat(var(--n),minmax(70px,1fr))}.sequence-scroll{overflow:visible}.seq-msg{font-size:10px}.participant{font-size:10px}.table-scroll{overflow:visible}.table-scroll table{min-width:0}.codebox pre{white-space:pre-wrap;overflow-wrap:anywhere}.codebox code{white-space:pre-wrap;overflow-wrap:anywhere}body{background:white}h2{break-after:avoid}}
+</style></head><body><aside aria-label="章节导航"><div class="brand"><div class="brand-icon">S</div><div><strong>SessionState / WorkQueue</strong><small>V1.3 · 评审与开发</small></div></div><nav class="toc"><a class="toc-link" href="#s-1">1. 核心设计决策</a><a class="toc-link" href="#s-2">2. 整体架构</a><a class="toc-link" href="#s-3">3. 核心数据结构</a><a class="toc-link" href="#s-4">4. FIFO 与互斥规则</a><a class="toc-link" href="#s-5">5. 公共接口与内部契约</a><a class="toc-link" href="#s-6">6. 实现示例一：Compact 端到端排队逻辑</a><a class="toc-sublink" href="#s-6-1">6.1 客户端驱动模式</a><a class="toc-sublink" href="#s-6-2">6.2 第一步：enqueue HTTP</a><a class="toc-sublink" href="#s-6-3">6.3 第二步：等待前序 Run</a><a class="toc-sublink" href="#s-6-4">6.4 第三步：通知客户端</a><a class="toc-sublink" href="#s-6-5">6.5 第四步：原有 /compact 接口 Acquire</a><a class="toc-sublink" href="#s-6-6">6.6 第五步：释放并调度</a><a class="toc-link" href="#s-7">7. 实现示例二：Prompt 端到端排队逻辑</a><a class="toc-sublink" href="#s-7-1">7.1 场景一：空闲时提交 Prompt</a><a class="toc-sublink" href="#s-7-2">7.2 场景二：Run 内连续 Prompt 消费</a><a class="toc-sublink" href="#s-7-3">7.3 场景三：Run 结束仍有 Prompt</a><a class="toc-sublink" href="#s-7-4">7.4 流程对比</a><a class="toc-link" href="#s-8">8. Abort、SessionStatus 与业务安全</a><a class="toc-link" href="#s-9">9. 对外事件统一投影</a><a class="toc-link" href="#s-10">10. 源码迁移与实施顺序</a><a class="toc-link" href="#s-11">11. 核心验收场景</a><a class="toc-link" href="#s-12">12. 待评审及结论</a></nav><div class="side-actions"><button type="button" id="top">回到顶部</button><button type="button" id="print">打印 / PDF</button></div></aside><div class="main-shell"><div class="mobile-bar"><button type="button" id="menu-toggle">目录</button>SessionState &amp; SessionWorkQueue V1.3</div><main id="document"><h1 id="sessionstate-sessionworkqueue-设计-v1.3">SessionState &amp; SessionWorkQueue 设计 V1.3</h1>
+<blockquote>
+<p>X-Agent · Session 级公共状态、FIFO 排队、互斥执行与取消<br>
+版本：V1.3 · 开发指导 / 待评审 · 2026-12-17<br>
+替代 V1.2 的双层队列与 Controller 执行权方案；保留 V1.2 历史文档。<br>
+范围：本设计不修改 AgentLoop 核心执行流程，不改变现有 /compact HTTP 入参。代码为 Rust 概要伪代码、时序为目标行为，尚未实施或编译验证。源码迁移参考 V1.2 已记录的 X-Agent 基线 commit <code>9c775bc246521ff86d1037a2f6ce744b8a6de340</code>，本版未重新核验当前分支。</p>
+</blockquote>
+<h2 id="s-1">1. 核心设计决策</h2>
+<p>统一使用底层 <code>session-state</code> 插件，提供 SessionStatus、SessionWorkQueue、执行资格和取消能力。<strong>SessionWorkQueue 只协调执行，不执行业务。</strong></p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>设计项</th>
+<th>V1.3 方案</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>公共底层插件</td>
+<td><code>session-state</code></td>
+</tr>
+<tr class="even">
+<td>单一队列及元素</td>
+<td><code>SessionWorkQueue</code> / <code>SessionWork</code></td>
+</tr>
+<tr class="odd">
+<td>排队策略</td>
+<td>严格 FIFO，不设置优先级</td>
+</tr>
+<tr class="even">
+<td>Work 类型</td>
+<td>Prompt、Command(CommandName)</td>
+</tr>
+<tr class="odd">
+<td>Work 状态</td>
+<td>Pending、Running</td>
+</tr>
+<tr class="even">
+<td>互斥规则</td>
+<td>每个 Session 最多一个 Running Work</td>
+</tr>
+<tr class="odd">
+<td>命令数量</td>
+<td>同一 Session 最多一个未完成 Command（包括 Pending 和 Running）</td>
+</tr>
+<tr class="even">
+<td>Prompt 批量</td>
+<td>仅队首连续、同归属且业务兼容的 Prompt</td>
+</tr>
+<tr class="odd">
+<td>Command</td>
+<td>执行屏障，禁止注入 Loop，禁止后续 Prompt 跨越</td>
+</tr>
+<tr class="even">
+<td>调度通知</td>
+<td><code>SessionWorkReadyEvent</code></td>
+</tr>
+<tr class="odd">
+<td>申请执行资格</td>
+<td><code>SessionWorkAcquireWaterfall</code></td>
+</tr>
+<tr class="even">
+<td>获得的能力</td>
+<td>WorkToken + CancellationToken，并返回领取的 Work</td>
+</tr>
+<tr class="odd">
+<td>释放资格</td>
+<td><code>work_token.release()</code>，无独立 ReleaseEvent</td>
+</tr>
+<tr class="even">
+<td>Compact</td>
+<td>客户端先排队，收到 Consumed 后调用原有 /compact；无须传 WorkId</td>
+</tr>
+<tr class="odd">
+<td>Prompt</td>
+<td>AgentRuntime 自动调度或在 LLM 请求前消费</td>
+</tr>
+<tr class="even">
+<td>SessionStatus</td>
+<td>独立于队列状态，仅 AgentRuntime 更新</td>
+</tr>
+<tr class="odd">
+<td>对外事件</td>
+<td>复用现有状态 SSE、队列 Snapshot/Consumed</td>
+</tr>
+</tbody>
+</table>
+</div><p>本版不再保留独立的 SteeringQueue、FollowupQueue、外层 SessionOperationQueue、Permit 注册表、通用任务分发器或跨队列投影。Steering 与 Followup 是 Prompt 的两种消费行为，不再是任务类型。WorkToken 是对当前 Running Work 的轻量句柄，而非另一套执行权记录。</p>
+<h2 id="s-2">2. 整体架构</h2>
+<figure class="diagram"><figcaption>插件依赖与公共协调能力</figcaption><div class="architecture"><div class="arch-row"><div class="diagram-box "><strong>SessionController</strong><small>API 与业务协调</small></div><div class="diagram-box "><strong>AgentRuntime</strong><small>Prompt 调度 / Run 管理</small></div><div class="diagram-box "><strong>业务插件</strong><small>Compact / CD / Goal</small></div></div><div class="arch-child"><span>AgentLoop · 由 Runtime 注册扩展</span></div><div class="arch-connect"><i></i><i></i><i></i></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="state-box"><div class="state-head"><strong>session-state</strong><span>Session 级公共基础能力</span></div><div class="diagram-box "><strong>SessionStateService</strong><small>SessionId → SessionState</small></div><div class="arch-row two"><div class="diagram-box"><strong>SessionStatus</strong><div class="chips"><span class="chip good">Idle</span><span class="chip blue">Busy</span><span class="chip warm">RequiresAction</span></div><small>仅 AgentRuntime 写入</small></div><div class="diagram-box "><strong>SessionWorkQueue</strong><small>FIFO · Pending / Running · 互斥执行</small></div></div><div class="diagram-box bluebox"><strong>SessionWorkReadyEvent</strong><small>内部调度通知</small></div><div class="diagram-box bluebox"><strong>SessionWorkAcquireWaterfall</strong><small>返回 WorkToken + CancellationToken</small></div><div class="diagram-box "><strong>统一状态与队列事件</strong><small>由公共状态层投影</small></div></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>SSE / SDK / Client</strong></div></div></figure><div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>模块</th>
+<th>职责</th>
+<th>不负责</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>SessionState</td>
+<td>Session 状态、FIFO 队列、互斥、Ready 通知、Acquire、取消与释放</td>
+<td>业务执行、Run/Loop 实现</td>
+</tr>
+<tr class="even">
+<td>SessionController</td>
+<td>保留现有 API 入口与必要协调</td>
+<td>新增业务中央分发器、维护另一份队列及状态</td>
+</tr>
+<tr class="odd">
+<td>AgentRuntime</td>
+<td>Prompt 受理、Run 管理、调度、输入消费、状态更新、报告与恢复</td>
+<td>普通命令业务</td>
+</tr>
+<tr class="even">
+<td>AgentLoop</td>
+<td>Loop、Turn、Phase、模型与工具执行</td>
+<td>直接依赖 SessionWorkQueue</td>
+</tr>
+<tr class="odd">
+<td>业务插件</td>
+<td>参数校验、入队或执行申请、业务与安全收尾</td>
+<td>直接调度其他插件</td>
+</tr>
+<tr class="even">
+<td>HTTP / SDK / Client</td>
+<td>协议、鉴权、消费通知和现有调用接口</td>
+<td>自行决定是否占用互斥资格</td>
+</tr>
+</tbody>
+</table>
+</div><p>底层插件不反向依赖 AgentRuntime、SessionController 或 Compact/CD。只有需要 Session 状态、调度或排队的插件才依赖相应公共契约。内部自动 Compact 已处在现有 Run 的执行范围内，不重新入队为 Command，避免嵌套互斥死锁。</p>
+<h2 id="s-3">3. 核心数据结构</h2>
+<p>以下为逻辑结构，线程安全容器、所有权和框架实际类型以实现为准。单 Session 的原子变更由同一短临界区协调。</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb2"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionStateService <span class="op">{</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    sessions<span class="op">:</span> ConcurrentMap<span class="op">&lt;</span>SessionId<span class="op">,</span> SessionState<span class="op">&gt;,</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionState <span class="op">{</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    status<span class="op">:</span> SessionStatus<span class="op">,</span></span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    queue<span class="op">:</span> SessionWorkQueue<span class="op">,</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionWorkQueue <span class="op">{</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    works<span class="op">:</span> VecDeque<span class="op">&lt;</span>SessionWork<span class="op">&gt;,</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 运行时元数据：当前 Running Work 的父取消令牌</span></span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 以及客户端驱动命令的执行通知记录；不是额外队列。</span></span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionWork <span class="op">{</span></span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    work_id<span class="op">:</span> WorkId<span class="op">,</span></span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>    owner<span class="op">:</span> PluginId<span class="op">,</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    kind<span class="op">:</span> WorkKind<span class="op">,</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>    status<span class="op">:</span> WorkStatus<span class="op">,</span></span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>    payload<span class="op">:</span> WorkPayload<span class="op">,</span></span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>    display<span class="op">:</span> <span class="dt">Option</span><span class="op">&lt;</span>WorkDisplay<span class="op">&gt;,</span></span>
+<span id="cb2-23"><a href="#cb2-23" aria-hidden="true" tabindex="-1"></a>    queued_at<span class="op">:</span> Timestamp<span class="op">,</span></span>
+<span id="cb2-24"><a href="#cb2-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-25"><a href="#cb2-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-26"><a href="#cb2-26" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> WorkKind <span class="op">{</span></span>
+<span id="cb2-27"><a href="#cb2-27" aria-hidden="true" tabindex="-1"></a>    Prompt<span class="op">,</span></span>
+<span id="cb2-28"><a href="#cb2-28" aria-hidden="true" tabindex="-1"></a>    Command(CommandName)<span class="op">,</span></span>
+<span id="cb2-29"><a href="#cb2-29" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-30"><a href="#cb2-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-31"><a href="#cb2-31" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> CommandName(<span class="dt">String</span>)<span class="op">;</span></span>
+<span id="cb2-32"><a href="#cb2-32" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-33"><a href="#cb2-33" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> WorkStatus <span class="op">{</span></span>
+<span id="cb2-34"><a href="#cb2-34" aria-hidden="true" tabindex="-1"></a>    Pending<span class="op">,</span></span>
+<span id="cb2-35"><a href="#cb2-35" aria-hidden="true" tabindex="-1"></a>    Running<span class="op">,</span></span>
+<span id="cb2-36"><a href="#cb2-36" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb2-37"><a href="#cb2-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb2-38"><a href="#cb2-38" aria-hidden="true" tabindex="-1"></a><span class="kw">enum</span> SessionStatus <span class="op">{</span></span>
+<span id="cb2-39"><a href="#cb2-39" aria-hidden="true" tabindex="-1"></a>    Idle<span class="op">,</span></span>
+<span id="cb2-40"><a href="#cb2-40" aria-hidden="true" tabindex="-1"></a>    Busy<span class="op">,</span></span>
+<span id="cb2-41"><a href="#cb2-41" aria-hidden="true" tabindex="-1"></a>    RequiresAction<span class="op">,</span></span>
+<span id="cb2-42"><a href="#cb2-42" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>字段</th>
+<th>含义与约束</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>work_id</td>
+<td>唯一、稳定的内部 WorkId；可映射既有 commandUuid。不得将其冒充真实 RunId</td>
+</tr>
+<tr class="even">
+<td>owner</td>
+<td>所属插件，领取时校验归属；并须通过业务/HTTP 鉴权校验实际请求主体</td>
+</tr>
+<tr class="odd">
+<td>kind</td>
+<td>Prompt 或 Command(CommandName)；CommandName 为业务插件自定义的标识，例如 compact、cd</td>
+</tr>
+<tr class="even">
+<td>status</td>
+<td>Pending、Running；Ready 只是通知，不是第三种状态</td>
+</tr>
+<tr class="odd">
+<td>payload</td>
+<td>原始业务数据；队列不自行解释权限参数或执行内容</td>
+</tr>
+<tr class="even">
+<td>display</td>
+<td>可选、脱敏的排队区展示数据；None 表示不对客户端展示</td>
+</tr>
+<tr class="odd">
+<td>queued_at</td>
+<td>实际入队时间，兼容现有 Unix 毫秒协议</td>
+</tr>
+</tbody>
+</table>
+</div><p>进程内实现可以使用类型安全的包装或 <code>Arc&lt;dyn Any + Send + Sync&gt;</code> 等类型擦除方式传递 WorkPayload，但不能因此丢失 Runtime 原有 prompt、principal、limits、origin、is_mute、submission_id、恢复和报告所需数据。CommandName 不在底层枚举注册所有命令。SessionWork 不需要冗余 SessionId、priority、RunId 或业务执行结果字段。</p>
+<p>当前示例中 Prompt 服务端自动调度，HTTP enqueue 提交的 Compact 由客户端二次调用驱动。若以后同一类 Command 同时支持服务端自动执行和客户端调用，可在 Work 的内部元数据中增加明确的 dispatch mode，防止双方同时调度；本版不强制先扩展公开数据结构。</p>
+<h2 id="s-4">4. FIFO 与互斥规则</h2>
+<ol type="1">
+<li>每个 Session 仅一份 FIFO 队列；不同 Session 相互独立。</li>
+<li>同一 Session 最多一个 Running Work；最多一个未完成 Command，包括 Pending 和 Running。原子检查后才允许 Command 入队；第二个 Command 返回明确冲突，不覆盖旧命令。</li>
+<li>Pending 按实际入队顺序排列，Running 主 Work 保留在队列中，安全 Release 后删除。没有优先级、跳过队首或抢占机制。</li>
+<li>独立 Acquire 只在没有 Running Work 时领取队首 Pending Work。Command 单条领取，Prompt 批量领取连续且兼容的前缀。</li>
+<li>运行中的 AgentRuntime 可通过 take_prompts 消费首个 Pending 起连续的兼容 Prompt；遇到 Command、不兼容 Prompt 或其他不允许消费项立即停止，不跳过任何屏障。</li>
+<li>批量领取只保留第一条为 Running 主 Work，其余 Prompt 一并取出并由 Runtime 接管；保留每条原始 WorkId/SubmissionId，保证报告和事件对应。</li>
+<li>Run 安全结束后若队首仍为 Prompt，Ready 自动唤醒 Runtime 启动新的 Run；不转换 Steering/Followup，不跨越 Command。</li>
+<li>对客户端驱动的 Command，排到队首时仍是 Pending，直到实际调用命令接口并成功 Acquire 才进入 Running。该队首阻止后续 Prompt 越过。</li>
+</ol>
+<figure class="diagram"><figcaption>Work 生命周期</figcaption><div class="flow"><div class="diagram-box "><strong>enqueue</strong><small>FIFO 入队</small></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box warmbox"><strong>Pending</strong><small>等待执行资格</small></div><p class="small-center">ReadyEvent 仅通知，不改变状态</p><div class="flow-branches"><div><div class="connector"><span>Acquire</span><b aria-hidden="true">↓</b></div><div class="diagram-box greenbox"><strong>Running</strong><small>主 Work 持有执行资格</small></div><div class="connector"><span>业务安全结束</span><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>WorkToken.release()</strong><small>删除主 Work，检查下一可执行队首</small></div></div><div><div class="connector"><span>cancel_pending</span><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>撤销并出队</strong><small>仅可撤销 Pending</small></div></div></div></div></figure><p>例如 <code>Prompt1 → Prompt2 → Compact → Prompt3</code>：首先一批领取 Prompt1、Prompt2 启动 Run1；Run1 结束后 Compact 就绪且仍 Pending，客户端调用后才 Running；Compact 完成，Prompt3 开启 Run2。</p>
+<p><strong>兼容合并边界</strong>：必须保留原 Runtime 的权限主体、输入配置和合并语义。建议由 Runtime 提供最小兼容标识或受控判断，队列只在连续同归属且允许合并的前缀领取；不在队列锁内调用未知业务代码。有不同权限主体或无法证明兼容时，停止批量消费并在后续独立 Run 处理。</p>
+<section class="replay" data-demo="fifo" aria-label="FIFO 执行顺序演示">
+    <header class="replay-head"><strong>FIFO 执行顺序演示</strong><span class="step-label">1 / 6</span></header>
+    <div class="replay-state"><h4>初始排队</h4><span class="chip good">Session Idle</span></div>
+    <p class="replay-desc">四个 Work 按实际入队顺序排列。</p><div class="queue-rows"><div class="work-row "><strong>Prompt 1</strong><span class="chip warm">Pending</span></div><div class="work-row "><strong>Prompt 2</strong><span class="chip warm">Pending</span></div><div class="work-row command"><strong>Compact</strong><span class="chip warm">Pending</span></div><div class="work-row "><strong>Prompt 3</strong><span class="chip warm">Pending</span></div></div>
+    <div class="inject" hidden></div><div class="step-track" role="group" aria-label="选择执行阶段"><button type="button" data-step="0" class="on" aria-label="第1步"></button><button type="button" data-step="1" class="" aria-label="第2步"></button><button type="button" data-step="2" class="" aria-label="第3步"></button><button type="button" data-step="3" class="" aria-label="第4步"></button><button type="button" data-step="4" class="" aria-label="第5步"></button><button type="button" data-step="5" class="" aria-label="第6步"></button></div>
+    <div class="replay-buttons"><button type="button" data-prev disabled>上一步</button><button type="button" data-next>下一步</button></div></section><h2 id="s-5">5. 公共接口与内部契约</h2>
+<h3 id="s-5-1">5.1 Queue 接口</h3>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb4"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">impl</span> SessionWorkQueue <span class="op">{</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> enqueue(<span class="op">&amp;</span><span class="kw">self</span><span class="op">,</span> work<span class="op">:</span> SessionWork) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>WorkId<span class="op">&gt;;</span></span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> peek(<span class="op">&amp;</span><span class="kw">self</span>) <span class="op">-&gt;</span> <span class="dt">Option</span><span class="op">&lt;</span>SessionWork<span class="op">&gt;;</span> <span class="co">// 首个 Pending，只读</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 内部，由 AcquireWaterfall 唯一处理方调用</span></span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> try_acquire(<span class="op">&amp;</span><span class="kw">self</span><span class="op">,</span> request<span class="op">:</span> SessionWorkAcquireRequest)</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>SessionWorkAcquireResult<span class="op">,</span> AcquireError<span class="op">&gt;;</span></span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 内部，由 WorkToken 封装</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> release(<span class="op">&amp;</span><span class="kw">self</span><span class="op">,</span> work_id<span class="op">:</span> WorkId) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;;</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> cancel_running(<span class="op">&amp;</span><span class="kw">self</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;;</span></span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> cancel_pending(<span class="op">&amp;</span><span class="kw">self</span><span class="op">,</span> work_id<span class="op">:</span> WorkId) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;;</span></span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 当前 Run 批量消费连续 Prompt</span></span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> take_prompts(<span class="op">&amp;</span><span class="kw">self</span><span class="op">,</span> running_work_id<span class="op">:</span> WorkId)</span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>        <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">Vec</span><span class="op">&lt;</span>SessionWork<span class="op">&gt;&gt;;</span></span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> snapshot(<span class="op">&amp;</span><span class="kw">self</span>) <span class="op">-&gt;</span> <span class="dt">Vec</span><span class="op">&lt;</span>SessionWork<span class="op">&gt;;</span></span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>方法</th>
+<th>语义</th>
+<th>调用者</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>enqueue</td>
+<td>原子检查 Command 唯一性，创建 Pending，产生快照与可能的 Ready</td>
+<td>业务/受理入口</td>
+</tr>
+<tr class="even">
+<td>peek</td>
+<td>只读获取首个 Pending，即使当前有 Running；不代表获得资格</td>
+<td>业务插件</td>
+</tr>
+<tr class="odd">
+<td>try_acquire</td>
+<td>原子判断可执行性、绑定身份、领取并标记 Running</td>
+<td>SessionState 内部</td>
+</tr>
+<tr class="even">
+<td>release</td>
+<td>校验匹配的 Running WorkId，删除并通知下一项</td>
+<td>WorkToken 内部</td>
+</tr>
+<tr class="odd">
+<td>cancel_running</td>
+<td>获取当前目标的取消令牌，锁外 cancel；不出队</td>
+<td>Abort 入口</td>
+</tr>
+<tr class="even">
+<td>cancel_pending</td>
+<td>匹配 Pending 才可撤销，删除后检查下一可执行项</td>
+<td>队列管理</td>
+</tr>
+<tr class="odd">
+<td>take_prompts</td>
+<td>仅当前授权的 Runtime，从首个 Pending 原子消费连续兼容 Prompt</td>
+<td>AgentRuntime</td>
+</tr>
+<tr class="even">
+<td>snapshot</td>
+<td>只读内部快照；公开 SSE 另做脱敏和 Pending 投影</td>
+<td>状态/监控</td>
+</tr>
+</tbody>
+</table>
+</div><p>不提供 set_running、任意 pop/remove、调优先级或独立 Executor。peek 后准备工作不得修改需要互斥的共享资源。需要执行时必须通过 Acquire 成功响应。</p>
+<h3 id="s-5-2">5.2 SessionWorkReadyEvent</h3>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb5"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionWorkReadyEvent <span class="op">{</span></span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    session_id<span class="op">:</span> SessionId<span class="op">,</span></span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>    work_id<span class="op">:</span> WorkId<span class="op">,</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>    owner<span class="op">:</span> PluginId<span class="op">,</span></span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    kind<span class="op">:</span> WorkKind<span class="op">,</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>队列变化前后计算 <code>runnable_head</code>：存在 Running 时无可执行队首，否则为首个 Pending。只有出现新的可执行队首时产生 Ready；不需要广播空队列。Ready 不是令牌，重复或过期通知不得直接启动业务。</p>
+<ul>
+<li>空队列首次入队：Ready。</li>
+<li>Running 时追加 Work：不发送独立执行 Ready。</li>
+<li>Running Release、可执行 Pending 被撤销：若产生新可执行队首，Ready。</li>
+<li>take_prompts：不产生独立执行 Ready。</li>
+</ul>
+<p>检查与事实登记同一临界区，监听器在锁外执行。内部通知必须能恢复丢失/迟到：插件挂载及恢复先读权威队首并重新调度，使用可验证的可靠投递或待调度重检查；公开 SSE 不能作为 Runtime 调度可靠性依据。Ready 可重投，但领取必须原子。</p>
+<h3 id="s-5-3">5.3 SessionWorkAcquireWaterfall</h3>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb6"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionWorkAcquireRequest <span class="op">{</span></span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    session_id<span class="op">:</span> SessionId<span class="op">,</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    owner<span class="op">:</span> PluginId<span class="op">,</span></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    kind<span class="op">:</span> WorkKind<span class="op">,</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionWorkAcquireResult <span class="op">{</span></span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    work_token<span class="op">:</span> SessionWorkToken<span class="op">,</span></span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    cancellation_token<span class="op">:</span> CancellationToken<span class="op">,</span></span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    works<span class="op">:</span> <span class="dt">Vec</span><span class="op">&lt;</span>SessionWork<span class="op">&gt;,</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a><span class="co">// SessionWorkAcquireWaterfall:</span></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a><span class="co">// Input  = SessionWorkAcquireRequest</span></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a><span class="co">// Output = Result&lt;SessionWorkAcquireResult, AcquireError&gt;</span></span></code></pre></div>
+</div><p>请求只需 SessionId、owner 和 WorkKind，其中 CommandName 区分同插件中的 compact 与 cd；Prompt 不携带无意义的 command 可选字段。对于 /compact 不要求客户端提交 WorkId；内部仍保留唯一 WorkId。ReadyEvent 可作为唤醒提示，若唤醒已过期则只能领取当前真实匹配队首，并使用本次 Acquire 返回的数据，不得执行旧事件中的过期请求。</p>
+<p>SessionState 是唯一实际执行原子 Acquire 的处理者。Waterfall 不允许其他扩展自行授予资格、篡改队首或绕过鉴权。未挂载、不可执行、归属不匹配、第二次领取等返回明确错误；不默认长期阻塞或偷偷排入新 Work。可以采用现有 Cordis 的请求响应机制，具体类型注册及失败语义需在实施前验证；以下 <code>waterfall</code>、<code>on</code> 是示意调用，不是经核验的 API。</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb7"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="kw">fn</span> try_acquire(request) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>SessionWorkAcquireResult<span class="op">,</span> AcquireError<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// lock one session queue</span></span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// validate session / owner / principal / actual command and params</span></span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// reject if has Running, or head is not matching Pending</span></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// determine contiguous compatible prefix (Command: exactly one)</span></span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// keep primary in queue and mark Running</span></span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// transfer additional Prompt records to Runtime</span></span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    <span class="co">// install parent cancellation token, create child for caller</span></span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    <span class="co">// enqueue ordered facts for publication after unlock</span></span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    <span class="co">// return token + child cancellation token + primary and additional works</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>领取结果中 works[0] 是主 Work，后续是同批 Prompt；令牌绑定主 WorkId。不复制可重复执行的令牌。Prompt 失败时保持每条 SubmissionId 的结果报告，不能丢弃已领取的附加输入。</p>
+<h3 id="s-5-4">5.4 两个 Token</h3>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb8"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SessionWorkToken <span class="op">{</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    session_id<span class="op">:</span> SessionId<span class="op">,</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    work_id<span class="op">:</span> WorkId<span class="op">,</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    queue<span class="op">:</span> SessionWorkQueueHandle<span class="op">,</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="kw">impl</span> SessionWorkToken <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    <span class="kw">fn</span> release(<span class="kw">self</span>) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">self</span><span class="op">.</span>queue<span class="op">.</span>release(<span class="kw">self</span><span class="op">.</span>work_id)</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Token</th>
+<th>职责</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>WorkToken</td>
+<td>独占执行资格，显式 release 后删除匹配主 Work 并调度下一项；不 Clone</td>
+</tr>
+<tr class="even">
+<td>CancellationToken</td>
+<td>接收 Abort 信号；父令牌由 SessionState 持有，业务接收子令牌或等价受控取消句柄</td>
+</tr>
+</tbody>
+</table>
+</div><p>release 是进程内状态操作，不通过广播 ReleaseEvent。只允许已安全结束的持有者释放；重复或旧 WorkId 不能删除新 Running。Drop 不自动释放，Future 销毁并不证明副作用任务已经退出。若 release 返回故障，必须记录并受控恢复，不能自动假设已释放。release 成功本身不依赖 SSE 或外部监听成功。</p>
+<p>Abort 仅取消当前授权 Work（锁内捕获身份及令牌、锁外触发）；运行中权限/问题回复不排队。默认不清空等待 Work。需要保留 Runtime 现有针对 RunId 的定向 Abort 语义时，核验真实 RunId 后传播取消，不以 WorkId 冒充 RunId。安全退出后由业务方 release。</p>
+<figure class="diagram"><figcaption>Acquire 返回的两个令牌</figcaption><div class="flow"><div class="diagram-box bluebox"><strong>SessionWorkAcquireWaterfall</strong><small>统一申请 / 原子校验 Running</small></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="arch-row two"><div class="diagram-box greenbox"><strong>WorkToken</strong><small>release() · 安全结束后删除 Work</small></div><div class="diagram-box warmbox"><strong>CancellationToken</strong><small>Abort 信号 · 不直接释放资格</small></div></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>执行业务</strong><small>业务接收取消，安全收尾后显式释放</small></div></div></figure><h2 id="s-6">6. 实现示例一：Compact 端到端排队逻辑</h2>
+<h3 id="s-6-1">6.1 客户端驱动模式</h3>
+<p>现有约束：客户端先经 enqueue HTTP 排队；收到 <code>session.queued_command_consumed</code> 后，再调用现有 /compact。/compact 入参不改变，客户端不回传 WorkId。内部保留 WorkId，并由 SessionId + owner + CommandName 定位唯一未完成 Command。只有当前队首且不存在 Running 时才可 Acquire。</p>
+<figure class="diagram"><figcaption>Compact：客户端驱动端到端时序</figcaption><div class="sequence-scroll" tabindex="0" aria-label="Compact：客户端驱动端到端时序"><div class="sequence-grid" style="--n:5;min-width:705px;grid-template-rows:auto repeat(21, minmax(40px,auto))"><div class="participant" style="grid-column:1;grid-row:1">Client</div><div class="lifeline" style="grid-column:1;grid-row:2/23"></div><div class="participant" style="grid-column:2;grid-row:1">Enqueue API</div><div class="lifeline" style="grid-column:2;grid-row:2/23"></div><div class="participant" style="grid-column:3;grid-row:1">SessionState</div><div class="lifeline" style="grid-column:3;grid-row:2/23"></div><div class="participant" style="grid-column:4;grid-row:1">AgentRuntime</div><div class="lifeline" style="grid-column:4;grid-row:2/23"></div><div class="participant" style="grid-column:5;grid-row:1">Compact API</div><div class="lifeline" style="grid-column:5;grid-row:2/23"></div><div class="seq-note" style="grid-column:4/6;grid-row:2">Run 1 正在执行</div><div class="seq-msg solid right" style="grid-column:1/3;grid-row:3;--half:25.0%"><span>enqueue(session-A, compact)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid right" style="grid-column:2/4;grid-row:4;--half:25.0%"><span>enqueue(Command)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:3;grid-row:5"><span>Compact Pending 入队</span><i aria-hidden="true">↳</i></div><div class="seq-msg dash left" style="grid-column:1/4;grid-row:6;--half:16.666666666666668%"><span>queued_command_snapshot</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:1/3;grid-row:7;--half:25.0%"><span>排队成功</span><div class="wire" aria-hidden="true"></div></div><div class="seq-note" style="grid-column:3/5;grid-row:8">Prompt Running, Compact Pending</div><div class="seq-msg solid left" style="grid-column:3/5;grid-row:9;--half:25.0%"><span>work_token.release()</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:3;grid-row:10"><span>删除 Prompt Work</span><i aria-hidden="true">↳</i></div><div class="seq-self" style="grid-column:3;grid-row:11"><span>Compact 成为队首</span><i aria-hidden="true">↳</i></div><div class="seq-msg dash left" style="grid-column:1/4;grid-row:12;--half:16.666666666666668%"><span>queued_command_consumed</span><div class="wire" aria-hidden="true"></div></div><div class="seq-note" style="grid-column:3/5;grid-row:13">Compact 仍然 Pending</div><div class="seq-msg solid right" style="grid-column:1/6;grid-row:14;--half:10.0%"><span>/compact 原有请求</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid left" style="grid-column:3/6;grid-row:15;--half:16.666666666666668%"><span>SessionWorkAcquireWaterfall</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:3;grid-row:16"><span>原子标记 Compact Running</span><i aria-hidden="true">↳</i></div><div class="seq-msg dash right" style="grid-column:3/6;grid-row:17;--half:16.666666666666668%"><span>WorkToken + CancellationToken</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:5;grid-row:18"><span>执行 Compact</span><i aria-hidden="true">↳</i></div><div class="seq-msg solid left" style="grid-column:3/6;grid-row:19;--half:16.666666666666668%"><span>work_token.release()</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:3;grid-row:20"><span>删除 Compact Work</span><i aria-hidden="true">↳</i></div><div class="seq-msg dash right" style="grid-column:3/5;grid-row:21;--half:25.0%"><span>下一 Prompt ReadyEvent</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:1/6;grid-row:22;--half:10.0%"><span>Compact 执行结果</span><div class="wire" aria-hidden="true"></div></div></div></div></figure><h3 id="s-6-2">6.2 第一步：enqueue HTTP</h3>
+<p>路径及请求体仅用于说明，不要求修改实际协议。</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><pre class="http"><code>POST /session/enqueue</code></pre>
+</div><div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb11"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"sessionId"</span><span class="fu">:</span> <span class="st">"session-A"</span><span class="fu">,</span></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"command"</span><span class="fu">:</span> <span class="st">"/compact"</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+</div><div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb12"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> enqueue_command(request) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>WorkId<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    authorize_enqueue(<span class="op">&amp;</span>request)<span class="op">?;</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> queue <span class="op">=</span> session_state<span class="op">.</span>get_queue(request<span class="op">.</span>session_id<span class="op">.</span>clone())<span class="op">;</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    queue<span class="op">.</span>enqueue(SessionWork <span class="op">{</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        work_id<span class="op">:</span> new_work_id()<span class="op">,</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        owner<span class="op">:</span> SESSION_MANAGEMENT<span class="op">,</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>        kind<span class="op">:</span> <span class="pp">WorkKind::</span>Command(CommandName(<span class="st">"compact"</span><span class="op">.</span>into()))<span class="op">,</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>        status<span class="op">:</span> <span class="pp">WorkStatus::</span>Pending<span class="op">,</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>        payload<span class="op">:</span> compact_intent(<span class="op">&amp;</span>request)<span class="op">?,</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>        display<span class="op">:</span> <span class="cn">Some</span>(<span class="st">"/compact"</span><span class="op">.</span>into())<span class="op">,</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>        queued_at<span class="op">:</span> now()<span class="op">,</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span>)</span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>enqueue 内部原子检查唯一 Command 约束；若 Compact 或 CD 已 Pending/Running，明确拒绝第二个 Command，不覆盖原入队请求。响应仍使用现有排队回执，WorkId/commandUuid 只用于内部关联或客户端展示。</p>
+<h3 id="s-6-3">6.3 第二步：等待前序 Run</h3>
+<p>假设初始 FIFO：</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr class="header">
+<th>顺序</th>
+<th>Work</th>
+<th>当前状态</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>Prompt 1</td>
+<td>Running</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>Prompt 2</td>
+<td>Pending</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td>Compact</td>
+<td>Pending</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td>Prompt 3</td>
+<td>Pending</td>
+</tr>
+</tbody>
+</table>
+</div><p>Prompt 2 可以被当前 Run 消费；Compact 是屏障，Prompt 3 不能跨越命令。若 Run 没有机会消费 Prompt 2，应在释放后先调度 Prompt 2，再轮到 Compact，不能跳过。</p>
+<h3 id="s-6-4">6.4 第三步：通知客户端</h3>
+<p>Compact 成为可执行队首时，SessionState 产生 ReadyEvent，并针对客户端驱动的 Command 由 SessionWorkQueue 统一投影已有 SSE：</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb13"><pre class="sourceCode json"><code class="sourceCode json"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="fu">{</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"sessionID"</span><span class="fu">:</span> <span class="st">"session-A"</span><span class="fu">,</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"commandUuids"</span><span class="fu">:</span> <span class="ot">[</span><span class="st">"work-001"</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"texts"</span><span class="fu">:</span> <span class="ot">[</span><span class="st">"/compact"</span><span class="ot">]</span><span class="fu">,</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>  <span class="dt">"queuedAts"</span><span class="fu">:</span> <span class="ot">[</span><span class="dv">1797465600000</span><span class="ot">]</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="fu">}</span></span></code></pre></div>
+</div><p>事件名：<code>session.queued_command_consumed</code>。</p>
+<p><strong>兼容特例：Consumed 在这里是通知客户端调用命令的信号，不代表队列记录已删除或进入 Running。Compact 始终仍为 Pending。</strong></p>
+<p>内部通知元数据应登记该 Work 已向客户端投影过执行通知；Snapshot 不重新展示已通知的 Compact，Acquire 时不重复发 Consumed。记录、事件顺序和投影基于同一权威队列变更。重连或发送失败需能重投同一 WorkId 或恢复已就绪状态，不能因连接断开而永久卡住队首。逻辑上同一消费通知一次，传输重投允许重复并由客户端去重。</p>
+<p>若客户端不再需要兼容旧触发语义，未来可协商独立 queued_command_ready；本版不要求新增公开 SSE 名称。对于服务端自动执行的其他 Command，如需和客户端驱动并存，在内部显式区别触发方式，避免两边同时调用业务。</p>
+<h3 id="s-6-5">6.5 第四步：原有 /compact 接口 Acquire</h3>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb14"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> compact_api(request) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>CompactResult<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    authorize_compact(<span class="op">&amp;</span>request)<span class="op">?;</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> acquired <span class="op">=</span> <span class="pp">waterfall::</span><span class="op">&lt;</span>SessionWorkAcquireWaterfall<span class="op">&gt;</span>(</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>        SessionWorkAcquireRequest <span class="op">{</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>            session_id<span class="op">:</span> request<span class="op">.</span>session_id<span class="op">.</span>clone()<span class="op">,</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>            owner<span class="op">:</span> SESSION_MANAGEMENT<span class="op">,</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>            kind<span class="op">:</span> <span class="pp">WorkKind::</span>Command(CommandName(<span class="st">"compact"</span><span class="op">.</span>into()))<span class="op">,</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>    )<span class="op">.</span><span class="kw">await</span><span class="op">?;</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 校验入队操作主体、命令数据与实际请求兼容；</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 此类校验应在 Acquire 确认前完成或由 Acquire 契约原子复核。</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> result <span class="op">=</span> compact_service<span class="op">.</span>execute(</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>        request<span class="op">,</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>        acquired<span class="op">.</span>cancellation_token<span class="op">,</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>    )<span class="op">.</span><span class="kw">await</span><span class="op">;</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 仅在业务已安全结束时 release，包括正常错误或取消收尾。</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>    acquired<span class="op">.</span>work_token<span class="op">.</span>release()<span class="op">?;</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>    result</span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>等价时序：Pending → Acquire 成功 → Running → 安全执行 → release → 删除。重复 /compact 请求不得再次入队，若 Work 未到队首、已 Running 或命令不匹配则返回明确不允许执行的结果。</p>
+<p>不传 WorkId 的限制：只能识别当前 Session 唯一且匹配的 Command，无法识别已结束批次的迟到同类型请求与新批次请求；需核验客户端重试行为与权限主体。对于无已排队 Command 的旧版 /compact 直接调用，产品需确认是否保留：若保留，也必须经过 FIFO 受理及 Acquire，不可绕过；否则返回无可执行命令。禁止在 Acquire 失败时自动重新 enqueue，避免无限重复排队。</p>
+<section class="replay" data-demo="compact" aria-label="Compact 端到端排队演示">
+    <header class="replay-head"><strong>Compact 端到端排队演示</strong><span class="step-label">1 / 5</span></header>
+    <div class="replay-state"><h4>提交排队</h4><span class="chip blue">Session Busy</span></div>
+    <p class="replay-desc">Run 1 正在执行。客户端通过 HTTP enqueue 提交 Compact。</p><div class="queue-rows"><div class="work-row "><strong>Prompt 1</strong><span class="chip good">Running</span></div><div class="work-row "><strong>Prompt 2</strong><span class="chip warm">Pending</span></div><div class="work-row command"><strong>Compact</strong><span class="chip warm">Pending</span></div><div class="work-row "><strong>Prompt 3</strong><span class="chip warm">Pending</span></div></div>
+    <div class="inject" hidden></div><div class="step-track" role="group" aria-label="选择执行阶段"><button type="button" data-step="0" class="on" aria-label="第1步"></button><button type="button" data-step="1" class="" aria-label="第2步"></button><button type="button" data-step="2" class="" aria-label="第3步"></button><button type="button" data-step="3" class="" aria-label="第4步"></button><button type="button" data-step="4" class="" aria-label="第5步"></button></div>
+    <div class="replay-buttons"><button type="button" data-prev disabled>上一步</button><button type="button" data-next>下一步</button></div></section><h3 id="s-6-6">6.6 第五步：释放并调度</h3>
+<p>Compact 正常完成或 Abort 后安全退出，显式 <code>work_token.release()</code>。SessionState 删除当前 Running Work；若下一项为 Prompt，发送 ReadyEvent，AgentRuntime 自动领取。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr class="header">
+<th>阶段</th>
+<th>Compact WorkStatus</th>
+<th>SessionStatus</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Run 执行期间排队</td>
+<td>Pending</td>
+<td>Busy</td>
+</tr>
+<tr class="even">
+<td>Run 安全结束，Compact 成为队首</td>
+<td>Pending</td>
+<td>Idle</td>
+</tr>
+<tr class="odd">
+<td>Consumed 已通知客户端</td>
+<td>Pending</td>
+<td>Idle</td>
+</tr>
+<tr class="even">
+<td>/compact Acquire 成功</td>
+<td>Running</td>
+<td>Idle</td>
+</tr>
+<tr class="odd">
+<td>Compact 执行成功、失败或取消后安全收尾</td>
+<td>出队</td>
+<td>Idle</td>
+</tr>
+<tr class="even">
+<td>后续 Prompt 启动新 Run</td>
+<td>已删除，Prompt Running</td>
+<td>Busy</td>
+</tr>
+</tbody>
+</table>
+</div><p>客户端始终不执行时，可撤销仍 Pending 的 Work，或采用经产品确认的等待过期策略。必须与并发 Acquire 原子竞争；若 Acquire 已成功则转为业务取消和安全收尾，不能因客户端等待超时直接删除 Running。</p>
+<h2 id="s-7">7. 实现示例二：Prompt 端到端排队逻辑</h2>
+<p>Prompt 与 Compact 共用队列和 Acquire，但由 AgentRuntime 直接响应 ReadyEvent，客户端无需在收到 Consumed 后重复发送 Prompt。</p>
+<h3 id="s-7-1">7.1 场景一：空闲时提交 Prompt</h3>
+<figure class="diagram"><figcaption>Prompt：空闲时自动启动 Run</figcaption><div class="sequence-scroll" tabindex="0" aria-label="Prompt：空闲时自动启动 Run"><div class="sequence-grid" style="--n:5;min-width:705px;grid-template-rows:auto repeat(15, minmax(40px,auto))"><div class="participant" style="grid-column:1;grid-row:1">Client</div><div class="lifeline" style="grid-column:1;grid-row:2/17"></div><div class="participant" style="grid-column:2;grid-row:1">Prompt API</div><div class="lifeline" style="grid-column:2;grid-row:2/17"></div><div class="participant" style="grid-column:3;grid-row:1">SessionWorkQueue</div><div class="lifeline" style="grid-column:3;grid-row:2/17"></div><div class="participant" style="grid-column:4;grid-row:1">AgentRuntime</div><div class="lifeline" style="grid-column:4;grid-row:2/17"></div><div class="participant" style="grid-column:5;grid-row:1">AgentLoop</div><div class="lifeline" style="grid-column:5;grid-row:2/17"></div><div class="seq-msg solid right" style="grid-column:1/3;grid-row:2;--half:25.0%"><span>prompt 1</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid right" style="grid-column:2/4;grid-row:3;--half:25.0%"><span>enqueue(Prompt 1)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:2/4;grid-row:4;--half:25.0%"><span>WorkId</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:1/3;grid-row:5;--half:25.0%"><span>已受理</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash right" style="grid-column:3/5;grid-row:6;--half:25.0%"><span>SessionWorkReadyEvent</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid left" style="grid-column:3/5;grid-row:7;--half:25.0%"><span>SessionWorkAcquireWaterfall</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:3;grid-row:8"><span>Prompt 1 标记 Running</span><i aria-hidden="true">↳</i></div><div class="seq-msg dash right" style="grid-column:3/5;grid-row:9;--half:25.0%"><span>WorkToken + CancellationToken + Works</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:1/4;grid-row:10;--half:16.666666666666668%"><span>queued_command_consumed</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:4;grid-row:11"><span>更新 SessionStatus Busy</span><i aria-hidden="true">↳</i></div><div class="seq-msg solid right" style="grid-column:4/6;grid-row:12;--half:25.0%"><span>执行 Run</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:4/6;grid-row:13;--half:25.0%"><span>LoopResult</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:4;grid-row:14"><span>安全收尾和结果报告</span><i aria-hidden="true">↳</i></div><div class="seq-self" style="grid-column:4;grid-row:15"><span>更新 SessionStatus Idle</span><i aria-hidden="true">↳</i></div><div class="seq-msg solid left" style="grid-column:3/5;grid-row:16;--half:25.0%"><span>work_token.release()</span><div class="wire" aria-hidden="true"></div></div></div></div></figure><p>Prompt 受理：</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb16"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> prompt_api(request) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>WorkId<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>    authorize_prompt(<span class="op">&amp;</span>request)<span class="op">?;</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> queue <span class="op">=</span> session_state<span class="op">.</span>get_queue(request<span class="op">.</span>session_id<span class="op">.</span>clone())<span class="op">;</span></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> display <span class="op">=</span> request<span class="op">.</span>text<span class="op">.</span>clone()<span class="op">;</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    queue<span class="op">.</span>enqueue(SessionWork <span class="op">{</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>        work_id<span class="op">:</span> new_work_id()<span class="op">,</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>        owner<span class="op">:</span> AGENT_RUNTIME<span class="op">,</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>        kind<span class="op">:</span> <span class="pp">WorkKind::</span>Prompt<span class="op">,</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>        status<span class="op">:</span> <span class="pp">WorkStatus::</span>Pending<span class="op">,</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>        payload<span class="op">:</span> accepted_prompt(request)<span class="op">?,</span> <span class="co">// 保留原主体、限制、恢复语义</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>        display<span class="op">:</span> <span class="cn">Some</span>(display<span class="op">.</span>into())<span class="op">,</span></span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>        queued_at<span class="op">:</span> now()<span class="op">,</span></span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span>)</span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>AgentRuntime 监听 Ready 并在所属受管理的异步执行任务中调度：</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb17"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> on_work_ready(event<span class="op">:</span> SessionWorkReadyEvent) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> event<span class="op">.</span>owner <span class="op">!=</span> AGENT_RUNTIME <span class="op">||</span> event<span class="op">.</span>kind <span class="op">!=</span> <span class="pp">WorkKind::</span>Prompt <span class="op">{</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="cn">Ok</span>(())<span class="op">;</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Ready 仅是唤醒；以 Acquire 返回的当前真实 Work 为准。</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> acquired <span class="op">=</span> <span class="pp">waterfall::</span><span class="op">&lt;</span>SessionWorkAcquireWaterfall<span class="op">&gt;</span>(</span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>        SessionWorkAcquireRequest <span class="op">{</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>            session_id<span class="op">:</span> event<span class="op">.</span>session_id<span class="op">,</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>            owner<span class="op">:</span> AGENT_RUNTIME<span class="op">,</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>            kind<span class="op">:</span> <span class="pp">WorkKind::</span>Prompt<span class="op">,</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>    )<span class="op">.</span><span class="kw">await</span><span class="op">?;</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> result <span class="op">=</span> run_agent(</span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a>        acquired<span class="op">.</span>works<span class="op">,</span></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a>        acquired<span class="op">.</span>cancellation_token<span class="op">,</span></span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>    )<span class="op">.</span><span class="kw">await</span><span class="op">;</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a>    <span class="co">// run_agent 返回在此约定为已安全退出，包含对应输入报告。</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a>    acquired<span class="op">.</span>work_token<span class="op">.</span>release()<span class="op">?;</span></span>
+<span id="cb17-22"><a href="#cb17-22" aria-hidden="true" tabindex="-1"></a>    handle_result(result)<span class="op">;</span></span>
+<span id="cb17-23"><a href="#cb17-23" aria-hidden="true" tabindex="-1"></a>    <span class="cn">Ok</span>(())</span>
+<span id="cb17-24"><a href="#cb17-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>如果 run_agent 仅返回启动回执，必须由 Run 真正安全结束的收尾路径释放 Token，而不是启动函数返回后释放。运行状态和完成事件按实际 Run 事实处理。</p>
+<p>现有 Prompt API 如需保留 Started/Queued 差异，必须以真实 Run 启动及报告为准。WorkId 可用于排队关联，但不得伪造 RunId。若受理承诺跨进程恢复，需要迁移原有 recovery admit 等语义，而不是仅因进程内 enqueue 成功返回持久化承诺。</p>
+<h3 id="s-7-2">7.2 场景二：Run 内连续 Prompt 消费</h3>
+<p>当前 Prompt1 Running；用户先后提交 Prompt2、Prompt3、Compact、Prompt4。</p>
+<figure class="diagram"><figcaption>Prompt：运行中的批量注入</figcaption><div class="sequence-scroll" tabindex="0" aria-label="Prompt：运行中的批量注入"><div class="sequence-grid" style="--n:4;min-width:564px;grid-template-rows:auto repeat(15, minmax(40px,auto))"><div class="participant" style="grid-column:1;grid-row:1">Client</div><div class="lifeline" style="grid-column:1;grid-row:2/17"></div><div class="participant" style="grid-column:2;grid-row:1">SessionWorkQueue</div><div class="lifeline" style="grid-column:2;grid-row:2/17"></div><div class="participant" style="grid-column:3;grid-row:1">AgentRuntime</div><div class="lifeline" style="grid-column:3;grid-row:2/17"></div><div class="participant" style="grid-column:4;grid-row:1">AgentLoop</div><div class="lifeline" style="grid-column:4;grid-row:2/17"></div><div class="seq-note" style="grid-column:3/5;grid-row:2">Run 1 正在运行</div><div class="seq-msg solid right" style="grid-column:1/3;grid-row:3;--half:25.0%"><span>enqueue(Prompt 2)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid right" style="grid-column:1/3;grid-row:4;--half:25.0%"><span>enqueue(Prompt 3)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid right" style="grid-column:1/3;grid-row:5;--half:25.0%"><span>enqueue(Compact)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid right" style="grid-column:1/3;grid-row:6;--half:25.0%"><span>enqueue(Prompt 4)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid left" style="grid-column:3/5;grid-row:7;--half:25.0%"><span>Model Request Before Waterfall</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid left" style="grid-column:2/4;grid-row:8;--half:25.0%"><span>take_prompts(running_work_id)</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash right" style="grid-column:2/4;grid-row:9;--half:25.0%"><span>Prompt 2, Prompt 3</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:1/3;grid-row:10;--half:25.0%"><span>queued_command_consumed</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash right" style="grid-column:3/5;grid-row:11;--half:25.0%"><span>更新本次请求的 LoopContext</span><div class="wire" aria-hidden="true"></div></div><div class="seq-self" style="grid-column:4;grid-row:12"><span>请求 LLM</span><i aria-hidden="true">↳</i></div><div class="seq-note" style="grid-column:2/4;grid-row:13">Compact, Prompt 4 继续等待</div><div class="seq-msg dash left" style="grid-column:3/5;grid-row:14;--half:25.0%"><span>Run 1 安全结束</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg solid left" style="grid-column:2/4;grid-row:15;--half:25.0%"><span>work_token.release()</span><div class="wire" aria-hidden="true"></div></div><div class="seq-msg dash left" style="grid-column:1/3;grid-row:16;--half:25.0%"><span>Compact consumed</span><div class="wire" aria-hidden="true"></div></div></div></div></figure><p>在 AgentRuntime 注册 Model Request Before Waterfall，不要求 AgentLoop 自身注入 Queue Service。</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb19"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="kw">async</span> <span class="kw">fn</span> before_model_request(ctx<span class="op">:</span> <span class="op">&amp;</span><span class="kw">mut</span> LoopContext) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span>()<span class="op">&gt;</span> <span class="op">{</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> queue <span class="op">=</span> session_state<span class="op">.</span>get_queue(ctx<span class="op">.</span>session_id<span class="op">.</span>clone())<span class="op">;</span></span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">let</span> prompts <span class="op">=</span> queue<span class="op">.</span>take_prompts(ctx<span class="op">.</span>running_work_id<span class="op">.</span>clone())<span class="op">?;</span></span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 绑定当前 Run，保存各 WorkId/SubmissionId，并装配至实际发送的请求。</span></span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>    apply_prompts_to_request(ctx<span class="op">,</span> prompts)<span class="op">?;</span></span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>    <span class="cn">Ok</span>(())</span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>take_prompts 原子检查 Running Work 是当前 Runtime 的授权 Prompt，从第一条 Pending 开始消费连续兼容的 Prompt；遇到 Command 或不兼容项立即停止，不跳过。</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb20"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="kw">fn</span> take_prompts(running_work_id) <span class="op">-&gt;</span> <span class="dt">Result</span><span class="op">&lt;</span><span class="dt">Vec</span><span class="op">&lt;</span>SessionWork<span class="op">&gt;&gt;</span> <span class="op">{</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">// lock current session</span></span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>    <span class="co">// validate current running identity and prompt owner</span></span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>    <span class="co">// take contiguous compatible head prompts; stop at command / mismatch</span></span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>    <span class="co">// register single batched consumed + pending snapshot</span></span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>    <span class="co">// unlock and publish</span></span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">// Runtime owns the returned inputs and outcomes</span></span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div>
+</div><p>如果当前请求已经发出，本次新输入等待下一次可用的 Before Waterfall，不修改在途 LLM 请求。被取出后的输入归 Runtime 所有；后续装配失败、取消或 Run 报告必须覆盖这些 ID，不能静默丢失或未经幂等规则重新入队。Prompt2、Prompt3 一起进入实际模型请求，Compact 和 Prompt4 保持等待。</p>
+<section class="replay" data-demo="steer" aria-label="Run 内 Prompt 消费演示">
+    <header class="replay-head"><strong>Run 内 Prompt 消费演示</strong><span class="step-label">1 / 5</span></header>
+    <div class="replay-state"><h4>用户提交新输入</h4><span class="chip blue">Session Busy</span></div>
+    <p class="replay-desc">Prompt 1 正在运行，其他 Work 按 FIFO 入队。</p><div class="queue-rows"><div class="work-row "><strong>Prompt 1</strong><span class="chip good">Running</span></div><div class="work-row "><strong>Prompt 2</strong><span class="chip warm">Pending</span></div><div class="work-row "><strong>Prompt 3</strong><span class="chip warm">Pending</span></div><div class="work-row command"><strong>Compact</strong><span class="chip warm">Pending</span></div><div class="work-row "><strong>Prompt 4</strong><span class="chip warm">Pending</span></div></div>
+    <div class="inject" hidden></div><div class="step-track" role="group" aria-label="选择执行阶段"><button type="button" data-step="0" class="on" aria-label="第1步"></button><button type="button" data-step="1" class="" aria-label="第2步"></button><button type="button" data-step="2" class="" aria-label="第3步"></button><button type="button" data-step="3" class="" aria-label="第4步"></button><button type="button" data-step="4" class="" aria-label="第5步"></button></div>
+    <div class="replay-buttons"><button type="button" data-prev disabled>上一步</button><button type="button" data-next>下一步</button></div></section><h3 id="s-7-3">7.3 场景三：Run 结束仍有 Prompt</h3>
+<p>例如 Prompt1 最后一个 LLM 请求结束后，到达 Prompt2、Prompt3、Compact，当前 Run 已经没有更多 Before Waterfall。</p>
+<figure class="diagram"><figcaption>Run 结束后剩余 Prompt 的调度</figcaption><div class="flow"><div class="diagram-box "><strong>Run 1 安全结束</strong></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>work_token.release()</strong></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>Prompt 2 成为可执行队首</strong></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box bluebox"><strong>SessionWorkReadyEvent</strong><small>通知 AgentRuntime</small></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>AcquireWaterfall</strong><small>连续领取 Prompt 2、Prompt 3</small></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box greenbox"><strong>Run 2</strong><small>执行后安全 Release</small></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>Compact 成为队首</strong><small>通知客户端</small></div></div></figure><p>不需要原地修改任务类型，也不需要把 Steering 搬到 Followup 队列。FIFO 保证先执行留下的 Prompt，再执行命令。</p>
+<h3 id="s-7-4">7.4 流程对比</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr class="header">
+<th>对比</th>
+<th>Compact</th>
+<th>Prompt</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>初始请求</td>
+<td>enqueue 命令</td>
+<td>Prompt API</td>
+</tr>
+<tr class="even">
+<td>WorkKind</td>
+<td>Command(“compact”)</td>
+<td>Prompt</td>
+</tr>
+<tr class="odd">
+<td>Ready 后</td>
+<td>SSE 通知客户端</td>
+<td>内部事件唤醒 Runtime</td>
+</tr>
+<tr class="even">
+<td>是否二次 HTTP</td>
+<td>是，不传 UUID</td>
+<td>否</td>
+</tr>
+<tr class="odd">
+<td>实际 Acquire</td>
+<td>原有 /compact API</td>
+<td>AgentRuntime</td>
+</tr>
+<tr class="even">
+<td>批量领取</td>
+<td>不支持</td>
+<td>连续兼容前缀</td>
+</tr>
+<tr class="odd">
+<td>Run 内注入</td>
+<td>禁止</td>
+<td>take_prompts</td>
+</tr>
+<tr class="even">
+<td>Abort</td>
+<td>CancellationToken</td>
+<td>CancellationToken</td>
+</tr>
+<tr class="odd">
+<td>完成</td>
+<td>WorkToken.release</td>
+<td>WorkToken.release</td>
+</tr>
+<tr class="even">
+<td>更新 SessionStatus</td>
+<td>否</td>
+<td>是</td>
+</tr>
+</tbody>
+</table>
+</div><h2 id="s-8">8. Abort、SessionStatus 与业务安全</h2>
+<figure class="diagram"><figcaption>取消与释放分离</figcaption><div class="flow"><div class="diagram-box "><strong>Abort API</strong></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>SessionState</strong><small>匹配当前 Running Work</small></div><div class="flow-branches"><div><div class="connector"><span>匹配</span><b aria-hidden="true">↓</b></div><div class="diagram-box warmbox"><strong>CancellationToken.cancel()</strong><small>锁外触发取消</small></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>业务安全收尾</strong></div><div class="connector"><b aria-hidden="true">↓</b></div><div class="diagram-box greenbox"><strong>WorkToken.release()</strong><small>调度后续 Work</small></div></div><div><div class="connector"><span>不匹配</span><b aria-hidden="true">↓</b></div><div class="diagram-box "><strong>无活动目标</strong><small>不取消其他 Work</small></div></div></div></div></figure><p>Cancel 请求与 release 不等价，Pending 撤销与 Running 取消也不等价。异常、panic、Future Drop、超时、HTTP 断开不能证明安全退出。业务任务需要明确清理；故障无法确认时保持占用并进入受控恢复。新 Command 不能重复申请同一个 Session 的执行资格；Run 内嵌业务使用当前执行范围。</p>
+<p>SessionStateService 提供逻辑状态接口：</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><div class="sourceCode" id="cb23"><pre class="sourceCode rust"><code class="sourceCode rust"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a><span class="kw">fn</span> get_queue(session_id<span class="op">:</span> SessionId) <span class="op">-&gt;</span> SessionWorkQueueHandle<span class="op">;</span></span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a><span class="kw">fn</span> get_status(session_id<span class="op">:</span> SessionId) <span class="op">-&gt;</span> SessionStatus<span class="op">;</span></span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="kw">fn</span> set_status(session_id<span class="op">:</span> SessionId<span class="op">,</span> status<span class="op">:</span> SessionStatus)<span class="op">;</span></span></code></pre></div>
+</div><p>仅 AgentRuntime 按现有 VisibilityStatus 计算事实更新 SessionStatus。具体 set_status 内部需校验当前运行身份/代次，避免旧 Run 的迟到状态覆盖新 Run；最终 Idle 应在旧 Runtime 的安全退出边界与 release 顺序一致地提交。SessionStatus 不由 WorkStatus 推导，也不用于判断互斥资格。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>场景</th>
+<th>SessionStatus</th>
+<th>WorkStatus</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Run 运行</td>
+<td>Busy</td>
+<td>Prompt Running</td>
+</tr>
+<tr class="even">
+<td>Run 等待用户反馈</td>
+<td>RequiresAction</td>
+<td>Prompt Running</td>
+</tr>
+<tr class="odd">
+<td>Run 停止 / Compact 已 Pending 或 Running</td>
+<td>Idle</td>
+<td>Command Pending 或 Running</td>
+</tr>
+<tr class="even">
+<td>无任务</td>
+<td>Idle</td>
+<td>无</td>
+</tr>
+</tbody>
+</table>
+</div><p><code>session.status</code>、<code>session.state_changed</code> 和 <code>session.idle</code> 由 SessionState 统一投影，并由 Status API 查询相同来源。保留真实 active RunId 请求头和 Runtime 的 <code>session.completed</code>、<code>session.error</code>，均为单次 Run 事实，不为 Compact 伪造 Run。权限、用户问题回复等控制操作不参加 FIFO，以免等待反馈死锁。</p>
+<h2 id="s-9">9. 对外事件统一投影</h2>
+<p>保留现有事件名 <code>session.queued_command_snapshot</code>（等待区全量快照）和 <code>session.queued_command_consumed</code>（消费或兼容的命令执行通知）。现有三个消费数组按位置对应、Unix 毫秒时间、稳定 commandUuid；不新增重复的 Runtime 投影。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<thead>
+<tr class="header">
+<th>操作</th>
+<th>内部 Ready</th>
+<th>Snapshot</th>
+<th>Consumed</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>可见 Work 入队</td>
+<td>出现新可执行队首时</td>
+<td>是</td>
+<td>否</td>
+</tr>
+<tr class="even">
+<td>Prompt Acquire</td>
+<td>否</td>
+<td>是</td>
+<td>按批次一次</td>
+</tr>
+<tr class="odd">
+<td>take_prompts</td>
+<td>否</td>
+<td>是</td>
+<td>按批次一次</td>
+</tr>
+<tr class="even">
+<td>客户端 Command 就绪</td>
+<td>是</td>
+<td>更新等待区</td>
+<td>是，兼容通知，仍 Pending</td>
+</tr>
+<tr class="odd">
+<td>该 Command 实际 Acquire</td>
+<td>否</td>
+<td>若可见等待区无变化则无需</td>
+<td>不重复发送</td>
+</tr>
+<tr class="even">
+<td>Running Release</td>
+<td>有下一可执行队首时</td>
+<td>若等待区变化才发送</td>
+<td>否</td>
+</tr>
+<tr class="odd">
+<td>Pending 撤销</td>
+<td>有新可执行队首时</td>
+<td>是</td>
+<td>否</td>
+</tr>
+</tbody>
+</table>
+</div><p>Snapshot 只展示需要可见的 Pending Work；已发送客户端执行通知的 Pending Command 在外部等待区不再重复显示，内部仍然持有记录。mute/隐藏 Work 不发送可见消费事件。事件是观察性通知，SSE 失败不回滚队列或重新执行 Work。临界区内登记顺序事实，锁外有序发布；重连获得权威状态并恢复已就绪 Command 的通知。公开 inputType 新增 command 及旧客户端如何使用 Consumed 必须核验；用户指定的触发行为不可扩展为“所有 Prompt 都需客户端二次调用”。</p>
+<h2 id="s-10">10. 源码迁移与实施顺序</h2>
+<p>以下文件位置参考 V1.2 的固定源码基线，不表示已经修改或再次核验当前仓库。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>模块</th>
+<th>建议改造范围</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>session-state（新增）</td>
+<td>Service、SessionState、SessionWorkQueue、Token、Ready、Acquire、事件投影</td>
+</tr>
+<tr class="even">
+<td>session-controller/api/prompt_async.rs</td>
+<td>转交统一 Prompt 受理；保留 Started/Queued、commandUuid 及身份</td>
+</tr>
+<tr class="odd">
+<td>session-controller/api/status.rs、event.rs</td>
+<td>状态读取下沉，取消旧 SessionStatus 重复投影</td>
+</tr>
+<tr class="even">
+<td>agent-runtime/src/v2/runtime/instance.rs</td>
+<td>取消绕过队列的独立提交；现有受理、身份、恢复、批量兼容迁移至单队列协作</td>
+</tr>
+<tr class="odd">
+<td>agent-runtime/src/v2/runtime/worker.rs</td>
+<td>Run 安全收尾后 release；对 Ready 的调度代替直接 Followup pop；保留 continuation 与结果报告</td>
+</tr>
+<tr class="even">
+<td>agent-runtime/src/v2/queue/mod.rs、queue/events.rs</td>
+<td>删除独立 Steering/Followup 队列及重复公开聚合；保留业务输入结构、恢复及报告语义</td>
+</tr>
+<tr class="odd">
+<td>agent-runtime/src/plugin/public_events.rs</td>
+<td>队列和 Session 状态投影唯一化；保留单 Run completed/error</td>
+</tr>
+<tr class="even">
+<td>Compact / CD / Goal 等</td>
+<td>顶层互斥入口按 acquire-token-release 规则；内部自动操作不重复申请</td>
+</tr>
+<tr class="odd">
+<td>AgentLoop</td>
+<td>Model Request Before Waterfall 由 Runtime 扩展，不直接耦合队列</td>
+</tr>
+<tr class="even">
+<td>SSE/SDK/客户端</td>
+<td>兼容命令 consumed 触发、Stable ID、重连补投及批量报告</td>
+</tr>
+</tbody>
+</table>
+</div><p>建议新增插件目录：</p>
+<div class="codebox"><button class="copy" type="button" aria-label="复制代码">复制</button><pre class="text"><code>session-state/
+├── src/
+│   ├── lib.rs
+│   ├── plugin.rs
+│   ├── service.rs
+│   ├── state.rs
+│   ├── queue.rs
+│   ├── work.rs
+│   ├── token.rs
+│   └── event.rs</code></pre>
+</div><p>实施建议：</p>
+<ol type="1">
+<li>验证 Cordis Waterfall 请求响应、唯一处理者、可靠通知和插件下线语义；确定公共 contracts。</li>
+<li>实现 SessionWorkQueue 单元测试、Token 生命周期、原子 FIFO 和 Command 唯一性。</li>
+<li>接入 Compact 客户端驱动流程，验证现有 HTTP/SSE 兼容、Pending Ready 和超时撤销。</li>
+<li>接入 Runtime 的 Prompt 受理、Ready 调度、Before Waterfall 批量消费及 Run 释放；审计所有直接启动（内部任务、Goal、恢复）路径。</li>
+<li>同时迁移状态查询和状态/队列 SSE 所有权，关闭旧队列和重复事件源，再启用完整闭环。</li>
+<li>完成 Abort、权限等待、异常关闭、恢复及客户端重连等集成测试。原有 recovery 与 SubmissionReport 语义必须得到覆盖。</li>
+</ol>
+<h2 id="s-11">11. 核心验收场景</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table>
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>编号</th>
+<th>场景</th>
+<th>必须满足</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Q01</td>
+<td>并发 enqueue 两个 Command</td>
+<td>同 Session 仅一个未完成 Command，第二个明确冲突</td>
+</tr>
+<tr class="even">
+<td>Q02</td>
+<td>并发 Acquire 同队首</td>
+<td>只有一次获得资格，不能重复启动</td>
+</tr>
+<tr class="odd">
+<td>Q03</td>
+<td>P1/P2/Command/P3</td>
+<td>P1/P2 批量或连续执行；Command 独占；P3 最后</td>
+</tr>
+<tr class="even">
+<td>Q04</td>
+<td>当前 Running P1，Pending P2/P3/Command/P4</td>
+<td>只消费 P2/P3，P4 不跨屏障</td>
+</tr>
+<tr class="odd">
+<td>Q05</td>
+<td>Run 结束未消费 P2/P3</td>
+<td>Release 后新 Run 领取两条，不自定义类型转换</td>
+</tr>
+<tr class="even">
+<td>Q06</td>
+<td>同时存在不兼容 Prompt</td>
+<td>停在前缀边界，不跨主体合并</td>
+</tr>
+<tr class="odd">
+<td>C01</td>
+<td>Command Pending 时客户端提前调用</td>
+<td>Acquire 拒绝，不重新入队、不绕过</td>
+</tr>
+<tr class="even">
+<td>C02</td>
+<td>Command 成为队首并发送 Consumed</td>
+<td>仍 Pending；后续 Prompt 不可执行</td>
+</tr>
+<tr class="odd">
+<td>C03</td>
+<td>/compact 原有参数调用</td>
+<td>使用 Session+owner+kind 定位；Acquire 成功才 Running</td>
+</tr>
+<tr class="even">
+<td>C04</td>
+<td>重复 /compact 与 Ready 重投</td>
+<td>当前 Work 只能获得一次执行资格</td>
+</tr>
+<tr class="odd">
+<td>C05</td>
+<td>Command 已就绪但客户端断线</td>
+<td>按既有协议恢复通知或安全撤销 Pending；无永久漏通知</td>
+</tr>
+<tr class="even">
+<td>C06</td>
+<td>无匹配排队命令的直接 /compact</td>
+<td>按评审明确的旧接口策略，不得绕过队列</td>
+</tr>
+<tr class="odd">
+<td>E01</td>
+<td>一批 Prompt 被领取</td>
+<td>保留所有 ID；Consumed 三个数组对应、一次逻辑批次</td>
+</tr>
+<tr class="even">
+<td>E02</td>
+<td>Pending 撤销 / mute</td>
+<td>撤销不伪造消费；隐藏项不展示</td>
+</tr>
+<tr class="odd">
+<td>E03</td>
+<td>Consumed 之后客户端 Command Acquire</td>
+<td>不重复发送 Consumed；Snapshot 不重现已通知项</td>
+</tr>
+<tr class="even">
+<td>E04</td>
+<td>通知发送失败或乱序</td>
+<td>调度权威来自 Queue；有序投影/重连修复，不重新执行业务</td>
+</tr>
+<tr class="odd">
+<td>A01</td>
+<td>Running Abort</td>
+<td>只触发匹配取消令牌；安全退出后 release</td>
+</tr>
+<tr class="even">
+<td>A02</td>
+<td>旧 Token 或迟到取消</td>
+<td>不得释放或取消新 Work</td>
+</tr>
+<tr class="odd">
+<td>A03</td>
+<td>清理失败、panic、Future Drop</td>
+<td>不自动释放；受控恢复并记录故障</td>
+</tr>
+<tr class="even">
+<td>S01</td>
+<td>Compact Running</td>
+<td>SessionStatus 仍可 Idle，靠 Queue 保证互斥</td>
+</tr>
+<tr class="odd">
+<td>S02</td>
+<td>AgentRequiresAction</td>
+<td>Runtime 更新 RequiresAction；回复不排队</td>
+</tr>
+<tr class="even">
+<td>S03</td>
+<td>旧 Run 状态迟到</td>
+<td>不能覆盖新运行身份状态</td>
+</tr>
+<tr class="odd">
+<td>S04</td>
+<td>Run 完成与 Compact 交接</td>
+<td>completed 根据 RunId；SessionStatus 依据 Runtime，不伪造命令 Run</td>
+</tr>
+<tr class="even">
+<td>M01</td>
+<td>多 Session</td>
+<td>单 Session 互斥，不阻塞其他 Session</td>
+</tr>
+<tr class="odd">
+<td>M02</td>
+<td>重启及恢复</td>
+<td>保留原 Runtime 受理/报告约束；未持久化部分不能宣称可恢复</td>
+</tr>
+</tbody>
+</table>
+</div><h2 id="s-12">12. 待评审及结论</h2>
+<p><strong>已确认的设计边界：</strong> 一份 FIFO SessionWorkQueue；Prompt/Command；Pending/Running；唯一未完成 Command；ReadyEvent + AcquireWaterfall + WorkToken/CancellationToken；客户端 Compact 不传 UUID；只有实际 Acquire 才 Running；显式 release；SessionStatus 由 Runtime 更新。</p>
+<p><strong>实施必须确认：</strong> - Cordis Waterfall 能可靠确认唯一处理者的返回，Token 的有效性与插件卸载；ReadyEvent 的可靠唤醒与重检查。 - 旧客户端 /compact 是否支持无排队直接调用，迟到重复请求如何处理；唯一 Command 仍不能识别已结束的旧批次。需要更强跨批次幂等时再协商请求标识。 - 客户端驱动 Command 的 Consumed 提前通知、Snapshot 隐藏与连接重放；明确 Pending 等待超时或主动撤销策略。 - 原有 Prompt 批量兼容规则、恢复持久化、SubmissionReport、真实 RunId 及 SSE wire 类型。 - 同一 Session 的命令并存限制目前按 Pending 和 Running 均计入；若未来产品放开需要重新评审无需 UUID 的假设。 - 当前为概要伪代码，不声称已编译、已改造源代码或完成 Cordis/SSE 集成验证。</p>
+<p>结论：底层协调服务提供统一排队和执行资格；上层根据业务决定触发方式。客户端驱动 Compact 与服务端自动 Prompt 共用同一 SessionWorkQueue，不以统一调用形式牺牲原接口兼容性。</p>
+</main></div><script>
+const demos={"fifo":[{"title":"初始排队","status":"Idle","desc":"四个 Work 按实际入队顺序排列。","items":[["Prompt 1","Pending"],["Prompt 2","Pending"],["Compact","Pending"],["Prompt 3","Pending"]]},{"title":"AgentRuntime Acquire · Run 1","status":"Busy","desc":"批量领取 Prompt 1、Prompt 2，启动 Run 1；Compact 阻止后续 Prompt 3 被提前消费。","items":[["Prompt 1（包含 Prompt 2）","Running"],["Compact","Pending"],["Prompt 3","Pending"]]},{"title":"Run 1 Release · Compact Ready","status":"Idle","desc":"Compact 成为队首，Consumed 通知客户端；仍为 Pending，不提前占用执行资格。","items":[["Compact","Pending"],["Prompt 3","Pending"]]},{"title":"Compact Acquire","status":"Idle","desc":"客户端调用原有 /compact，Acquire 成功获得令牌后才 Running。","items":[["Compact","Running"],["Prompt 3","Pending"]]},{"title":"Compact Release · Run 2","status":"Busy","desc":"Compact 安全结束，AgentRuntime 领取 Prompt 3 启动 Run 2。","items":[["Prompt 3","Running"]]},{"title":"全部完成","status":"Idle","desc":"Run 2 释放令牌，队列为空。","items":[]}],"compact":[{"title":"提交排队","status":"Busy","desc":"Run 1 正在执行。客户端通过 HTTP enqueue 提交 Compact。","items":[["Prompt 1","Running"],["Prompt 2","Pending"],["Compact","Pending"],["Prompt 3","Pending"]]},{"title":"Run 内消费","status":"Busy","desc":"Prompt 2 在当前 Run 的下一次模型请求前被消费，不能越过 Compact 消费 Prompt 3。","items":[["Prompt 1（已注入 Prompt 2）","Running"],["Compact","Pending"],["Prompt 3","Pending"]]},{"title":"队首就绪","status":"Idle","desc":"Run 1 安全释放。Compact 是队首 Pending；Consumed 通知客户端调用原有 /compact。","items":[["Compact","Pending"],["Prompt 3","Pending"]]},{"title":"客户端二次调用","status":"Idle","desc":"SessionWorkAcquireWaterfall 原子校验 Session、owner、kind，返回 WorkToken 与 CancellationToken；此时才 Running。","items":[["Compact","Running"],["Prompt 3","Pending"]]},{"title":"业务安全结束","status":"Busy","desc":"Compact work_token.release() 后，后续 Prompt 由 Runtime 自行领取。","items":[["Prompt 3","Running"]]}],"steer":[{"title":"用户提交新输入","status":"Busy","desc":"Prompt 1 正在运行，其他 Work 按 FIFO 入队。","items":[["Prompt 1","Running"],["Prompt 2","Pending"],["Prompt 3","Pending"],["Compact","Pending"],["Prompt 4","Pending"]]},{"title":"LLM 请求前批量消费","status":"Busy","desc":"Before Waterfall 调用 take_prompts，批量取得 Prompt 2、Prompt 3；遇到 Compact 立即停止。","items":[["Prompt 1","Running"],["Compact","Pending"],["Prompt 4","Pending"]],"inject":["Prompt 2","Prompt 3"]},{"title":"Run 安全结束","status":"Idle","desc":"释放 Prompt 1 的 WorkToken，通知客户端调用 Compact。","items":[["Compact","Pending"],["Prompt 4","Pending"]]},{"title":"Compact 获取令牌","status":"Idle","desc":"Compact 独占执行，Prompt 4 不能进入当前执行范围。","items":[["Compact","Running"],["Prompt 4","Pending"]]},{"title":"下一次 Run","status":"Busy","desc":"Compact 完成，AgentRuntime 自动领取 Prompt 4。","items":[["Prompt 4","Running"]]}]};
+document.querySelectorAll('.replay').forEach(el=>{
+ let i=0;const data=demos[el.dataset.demo];
+ function render(k){i=Math.max(0,Math.min(k,data.length-1));const f=data[i];
+  el.querySelector('.step-label').textContent=(i+1)+' / '+data.length;
+  el.querySelector('.replay-state h4').textContent=f.title;
+  const status=el.querySelector('.replay-state .chip');status.textContent='Session '+f.status;status.className='chip '+(f.status==='Idle'?'good':'blue');
+  el.querySelector('.replay-desc').textContent=f.desc;
+  const rows=el.querySelector('.queue-rows');rows.replaceChildren();
+  if(!f.items.length){const row=document.createElement('div');row.className='queue-empty';row.textContent='✓ 队列为空，所有 Work 已完成';rows.append(row);}
+  for(const [name,st] of f.items){const row=document.createElement('div');row.className='work-row'+(name.startsWith('Compact')?' command':'');const text=document.createElement('strong');text.textContent=name;const badge=document.createElement('span');badge.className='chip '+(st==='Running'?'good':'warm');badge.textContent=st;row.append(text,badge);rows.append(row);}
+  const inject=el.querySelector('.inject');inject.hidden=!f.inject;inject.replaceChildren();
+  if(f.inject){const t=document.createElement('strong');t.textContent='当前 Run · Model Request Before Waterfall';inject.append(t);const chips=document.createElement('div');chips.className='chips';f.inject.forEach(p=>{const b=document.createElement('span');b.className='chip blue';b.textContent=p;chips.append(b)});inject.append(chips);}
+  el.querySelector('[data-prev]').disabled=i===0;el.querySelector('[data-next]').disabled=i===data.length-1;
+  el.querySelectorAll('[data-step]').forEach((b,k)=>{b.classList.toggle('on',k<=i);b.setAttribute('aria-current',k===i?'step':'false')});
+ }
+ el.querySelector('[data-prev]').addEventListener('click',()=>render(i-1));
+ el.querySelector('[data-next]').addEventListener('click',()=>render(i+1));
+ el.querySelectorAll('[data-step]').forEach(b=>b.addEventListener('click',()=>render(Number(b.dataset.step))));
+ render(0);
+});
+document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',async()=>{
+ const t=b.parentElement.querySelector('pre').innerText;
+ try{if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(t)}else{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity=0;document.body.append(ta);ta.select();if(!document.execCommand('copy'))throw new Error('copy unavailable');ta.remove()}
+ b.textContent='已复制';setTimeout(()=>b.textContent='复制',1200)}catch{b.textContent='请手动复制';setTimeout(()=>b.textContent='复制',1800)}
+}));
+document.querySelector('#print').addEventListener('click',()=>window.print());
+const sidebar=document.querySelector('aside');
+document.querySelector('#menu-toggle').addEventListener('click',()=>sidebar.classList.toggle('open'));
+document.querySelector('#top').addEventListener('click',()=>window.scrollTo({top:0,behavior:'smooth'}));
+const links=[...document.querySelectorAll('.toc a')];links.forEach(l=>l.addEventListener('click',()=>sidebar.classList.remove('open')));
+const heads=links.map(l=>document.getElementById(l.getAttribute('href').slice(1))).filter(Boolean);
+function active(){let selected=heads[0];for(const h of heads){if(h.getBoundingClientRect().top<=110)selected=h;else break}
+links.forEach(l=>l.classList.toggle('active',l.getAttribute('href')==='#'+selected.id));}
+window.addEventListener('scroll',active,{passive:true});active();
+</script></body></html>
