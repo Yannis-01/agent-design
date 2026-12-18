@@ -91,15 +91,22 @@ Prompt 的 Consumed 事件用于通知客户端将消息从排队区域移动到
 
 它是一个状态协调服务，不是 AgentRuntime，也不是通用任务执行器。
 
-### 3.2 插件依赖
+### 3.2 session-state 自身依赖
+
+`session-state` 只依赖基础设施和基础类型，不依赖任何业务插件：
 
 ```text
-session-state
-  ├── core plugin/runtime contract
-  ├── SessionId、RunId、PluginId、PrincipalId 等基础类型
-  ├── EventBus / Waterfall 基础设施
-  ├── Cancellation 基础设施
-  └── SessionStateStore
+core plugin/runtime contract
+SessionId、RunId、PluginId、PrincipalId 等基础类型
+EventBus / Waterfall 基础设施
+Cancellation 基础设施
+SessionStateStore
+              │
+              ▼
+      ┌─────────────────┐
+      │  session-state  │
+      │ Service / Queue │
+      └─────────────────┘
 ```
 
 `session-state` 不依赖：
@@ -114,28 +121,39 @@ session-state
 
 ### 3.3 业务插件依赖关系
 
+依赖方向统一为“业务插件依赖 session-state”。箭头指向被依赖方：
+
 ```text
+┌──────────────────┐       ┌──────────────────┐       ┌──────────────────┐
+│  agent-runtime   │       │ compact/plugin   │       │ other commands   │
+│ Run/Steer/Ready  │       │ acquire/release  │       │ acquire/release  │
+└────────┬─────────┘       └────────┬─────────┘       └────────┬─────────┘
+         │                          │                          │
+         └──────────────────────────┼──────────────────────────┘
+                                    ▼
                          ┌─────────────────────┐
                          │    session-state    │
-                         │ SessionStateService │
-                         │ SessionWorkQueue    │
-                         │ SessionStatus       │
-                         └──────────┬──────────┘
-                                    │
-         ┌──────────────────────────┼──────────────────────────┐
-         │                          │                          │
-         v                          v                          v
-┌──────────────────┐       ┌──────────────────┐       ┌──────────────────┐
-│  agent-runtime   │       │  compact/plugin  │       │ other commands   │
-│ Run/Steer/Ready  │       │ acquire/consume  │       │ acquire/release  │
-└────────┬─────────┘       └──────────────────┘       └──────────────────┘
-         │
-         v
+                         │ Service / Queue     │
+                         │ Status / Events     │
+                         └─────────────────────┘
+
 ┌──────────────────┐
-│    agent-loop    │
-│ LoopContext/Turn │
+│ session-controller│ ────────────────────────────────┘
+│ API / SSE         │
+└──────────────────┘
+
+┌──────────────────┐       ┌──────────────────┐
+│   subagent/goal  │ ─────>│  agent-runtime   │
+│ internal inputs   │       │ internal wakeup  │
+└──────────────────┘       └──────────────────┘
+
+┌──────────────────┐
+│    agent-loop    │ ─────>│ loop contracts   │
+│ LoopContext/Turn │       │ and LLM Delegate │
 └──────────────────┘
 ```
+
+`agent-runtime` 同时依赖 `agent-loop` 的 Loop 契约。`agent-loop` 不依赖 `session-state`，Runtime 在 Loop 扩展点调用 SessionStateService。
 
 ### 3.4 依赖方向
 
